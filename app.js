@@ -10,7 +10,7 @@ import index from './routes/index.js';
 import Sonos from './routes/sonos.js';
 import amp from './routes/amp.js';
 import hs100 from './routes/hs100.js';
-import SonosGoogle from './routes/sonos-google.js';
+//import SonosGoogle from './routes/sonos-google.js';
 import SonosAlexa from './routes/sonos-alexa.js';
 import settings from './settings.js';
 import SonosSystem from 'sonos-discovery';
@@ -72,8 +72,8 @@ var sonos = new Sonos(discovery);
 app.use('/sonos', sonosStatic, sonos.getRouter());
 
 // Sonos via Google
-var sonosGoogle = new SonosGoogle(discovery);
-app.use('/sonos-google', sonosGoogle.getRouter());
+//var sonosGoogle = new SonosGoogle(discovery);
+//app.use('/sonos-google', sonosGoogle.getRouter());
 
 var sonosAlexa = new SonosAlexa(discovery);
 app.use('/sonos-alexa', sonosStatic, sonosAlexa.getRouter());
