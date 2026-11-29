@@ -33,20 +33,20 @@ app.set('view engine', 'jade');
 // uncomment after placing your favicon in /static
 //app.use(favicon(path.join(__dirname, 'static', 'favicon.ico')));
 
-// Save raw body
-app.use((req, _, next) => {
-  let data = '';
-  req.on('data', chunk => {
-    data += chunk;
+// Skip body parsers for /sonos-alexa so ask-sdk-express-adapter can verify the raw request body
+const jsonParser = bodyParser.json();
+const urlencodedParser = bodyParser.urlencoded({ extended: false });
+app.use((req, res, next) => {
+  if (req.path === '/sonos-alexa' || req.path.startsWith('/sonos-alexa/')) {
+    return next();
+  }
+  return jsonParser(req, res, (err) => {
+    if (err) {
+      return next(err);
+    }
+    return urlencodedParser(req, res, next);
   });
-  req.on('end', () => {
-    req.rawBody = data;
-  });
-
-  next();
 });
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: false }));
 app.use(cookieParser());
 app.use(express.static(path.join(dirName, 'static')));
 
