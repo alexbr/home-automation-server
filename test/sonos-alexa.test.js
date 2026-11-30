@@ -4,8 +4,9 @@ import assert from 'assert';
 import http from 'http';
 import express from 'express';
 import bodyParser from 'body-parser';
-import SonosAlexa from '../routes/sonos-alexa.js';
-import settings from '../settings.js';
+import SonosAlexa from '../dist/routes/sonos-alexa.js';
+import settings from '../dist/settings.js';
+import { checkAuth } from '../dist/lib/basic-auth.js';
 
 function postJson(port, path, payload, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -380,6 +381,15 @@ async function runTests() {
     const res = await postJson(port, '/sonos-alexa-strict', makeEnvelope(makeIntentRequest('PauseIntent')));
     assert.strictEqual(res.statusCode, 400);
     assert.ok(String(res.body).includes('Request verification failed'));
+  });
+
+  test('checkAuth calls next() when settings.auth is not configured', async () => {
+    let called = false;
+    const middleware = checkAuth({ port: 5005, securePort: 5006, cacheDir: '', webroot: '', presetDir: '', announceVolume: 40 });
+    middleware({ headers: {} }, {}, () => {
+      called = true;
+    });
+    assert.strictEqual(called, true);
   });
 
   let passed = 0;

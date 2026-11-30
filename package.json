@@ -9,7 +9,10 @@
   },
   "private": true,
   "scripts": {
-    "start": "node ./bin/www",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node ./dist/bin/www.js",
+    "pretest": "npm run build",
     "test": "node ./test/sonos-alexa.test.js"
   },
   "dependencies": {
@@ -36,10 +39,19 @@
     "serve-favicon": "^2.5.0",
     "sonos-discovery": "github:alexbr/node-sonos-discovery",
     "tplink-smarthome-api": "^0.22.0",
-    "typescript": "^4.1.5",
     "winston": "^3.3.3"
   },
   "overrides": {
     "jwa": "^2.0.1"
+  },
+  "devDependencies": {
+    "@types/basic-auth": "^1.1.8",
+    "@types/body-parser": "^2.2.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^4.17.21",
+    "@types/lodash": "^4.17.28",
+    "@types/morgan": "^1.9.10",
+    "@types/node": "^26.6.11",
+    "typescript": "^5.8.3"
   }
 }
