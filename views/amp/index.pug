@@ -1,0 +1,29 @@
+extends ../layout
+
+block content
+  a(href=(urlPrefix || '') + '/') Back
+
+  if ampHost
+    div.content
+      h1= title
+      if error
+        div.error An error occurred.
+
+      div.docs
+        h2= `Amplifier at ${ampHost}`
+        p
+          a(href='pwron') Power on
+          br
+          a(href='pwroff') Power off
+          br
+          a(href='volup') Volume up
+          br
+          a(href='voldown') Volume down
+          br
+          a(href='mute') Mute / Unmute
+          br
+          a(href='bal') Source balance
+          br
+          a(href='phone') Source record
+  else
+    h1 No amplifier configured

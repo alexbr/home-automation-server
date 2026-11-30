@@ -1,4 +1,4 @@
-import request from 'request-promise';
+import { fetchJson, fetchText } from '../helpers/http-fetch.js';
 import { info, warn } from '../logger.js';
 import settings from '../../settings.js';
 import appleDef from '../music_services/appleDef.js';
@@ -45,10 +45,7 @@ function getAccountId(player: any, service: string): Promise<{ accountId: string
 
   if (service !== 'library') {
     info('making request to ', player.baseUrl + '/status/accounts');
-    return request({
-      url: player.baseUrl + '/status/accounts',
-      json: false,
-    }).then((res: string) => {
+    return fetchText(player.baseUrl + '/status/accounts').then((res) => {
       const actLoc = res.indexOf(player.system.getServiceType(serviceNames[service]));
 
       if (actLoc !== -1) {
@@ -67,15 +64,6 @@ function getAccountId(player: any, service: string): Promise<{ accountId: string
   }
 
   return Promise.resolve();
-}
-
-function getRequestOptions(serviceDef: MusicServiceDef, url: string) {
-  const headers = serviceDef.headers();
-  return {
-    url,
-    json: true,
-    headers,
-  };
 }
 
 async function doSearch(service: string, type: string, term: string): Promise<any> {
@@ -155,12 +143,12 @@ async function doSearch(service: string, type: string, term: string): Promise<an
   }
 
   if (serviceDef.country !== '' && country === '') {
-    const res = await request({ url: 'http://ipinfo.io', json: true });
+    const res = await fetchJson<{ country: string }>('http://ipinfo.io');
     country = res.country;
     url += serviceDef.country + country;
     info(`ipinfo search url: ${url}`);
     await authenticate();
-    return request(getRequestOptions(serviceDef, url));
+    return fetchJson(url, { headers: serviceDef.headers() });
   }
 
   if (serviceDef.country !== '') {
@@ -168,7 +156,7 @@ async function doSearch(service: string, type: string, term: string): Promise<an
   }
   info(`search url: ${url}`);
   await authenticate();
-  return request(getRequestOptions(serviceDef, url));
+  return fetchJson(url, { headers: serviceDef.headers() });
 }
 
 function shuffleInPlace<T>(items: T[]): T[] {

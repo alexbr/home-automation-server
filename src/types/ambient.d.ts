@@ -9,21 +9,6 @@ declare module 'sonos-discovery' {
   }
 }
 
-declare module 'request' {
-  const request: any;
-  export default request;
-}
-
-declare module 'request-promise' {
-  const requestPromise: any;
-  export default requestPromise;
-}
-
-declare module 'anesidora' {
-  const Anesidora: any;
-  export default Anesidora;
-}
-
 declare module 'fuse.js' {
   export default class Fuse<T = any> {
     constructor(list: T[], options?: any);

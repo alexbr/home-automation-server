@@ -3,7 +3,6 @@ import type { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import loggerWare from 'morgan';
 import cookieParser from 'cookie-parser';
-import bodyParser from 'body-parser';
 import logger from './lib/logger.js';
 import index from './routes/index.js';
 import Sonos from './routes/sonos.js';
@@ -27,11 +26,11 @@ app.use(loggerWare('dev'));
 
 // view engine setup
 app.set('views', path.join(projectRoot, 'views'));
-app.set('view engine', 'jade');
+app.set('view engine', 'pug');
 
 // Skip body parsers for /sonos-alexa so ask-sdk-express-adapter can verify the raw request body
-const jsonParser = bodyParser.json();
-const urlencodedParser = bodyParser.urlencoded({ extended: false });
+const jsonParser = express.json();
+const urlencodedParser = express.urlencoded({ extended: false });
 app.use((req, res, next) => {
   if (req.path === '/sonos-alexa' || req.path.startsWith('/sonos-alexa/')) {
     return next();
@@ -93,6 +92,7 @@ app.use((err: HttpError, req: Request, res: Response, next: NextFunction) => {
   logger.error('an error occurred', err);
 
   // set locals, only providing error in development
+  res.locals.title = 'Error';
   res.locals.message = err.message;
   res.locals.error = req.app.get('env') === 'development' ? err : {};
   res.locals.urlPrefix = settings.urlPrefix;

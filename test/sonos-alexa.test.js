@@ -2,11 +2,12 @@
 
 import assert from 'assert';
 import http from 'http';
+import path from 'path';
 import express from 'express';
-import bodyParser from 'body-parser';
 import SonosAlexa from '../dist/routes/sonos-alexa.js';
 import settings from '../dist/settings.js';
 import { checkAuth } from '../dist/lib/basic-auth.js';
+import { fetchJson, fetchText, HttpError } from '../dist/lib/helpers/http-fetch.js';
 
 function postJson(port, path, payload, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -145,8 +146,8 @@ async function runTests() {
 
   // Build test Express app mirroring app.js middleware setup
   const testApp = express();
-  const jsonParser = bodyParser.json();
-  const urlencodedParser = bodyParser.urlencoded({ extended: false });
+  const jsonParser = express.json();
+  const urlencodedParser = express.urlencoded({ extended: false });
   testApp.use((req, res, next) => {
     if (req.path === '/sonos-alexa' || req.path.startsWith('/sonos-alexa/')
       || req.path === '/sonos-alexa-strict' || req.path.startsWith('/sonos-alexa-strict/')) {
@@ -391,6 +392,72 @@ async function runTests() {
     });
     assert.strictEqual(called, true);
   });
+
+  test('All Pug templates compile and render cleanly', async () => {
+    const viewApp = express();
+    viewApp.set('views', path.resolve('views'));
+    viewApp.set('view engine', 'pug');
+
+    const renderView = (name, locals) => new Promise((resolve, reject) => {
+      viewApp.render(name, locals, (err, html) => (err ? reject(err) : resolve(html)));
+    });
+
+    const homeHtml = await renderView('index', { title: 'Home', urlPrefix: '' });
+    assert.ok(homeHtml.includes('Amplifier') && homeHtml.includes('Sonos'));
+
+    const errHtml = await renderView('error', { title: 'Error', message: 'Not Found', error: { status: 404, stack: 'trace' }, urlPrefix: '' });
+    assert.ok(errHtml.includes('<title>Error</title>') && errHtml.includes('404'));
+
+    const ampHtml = await renderView('amp/index', { title: 'Amp', ampHost: 'amp.local', urlPrefix: '' });
+    assert.ok(ampHtml.includes('Amplifier at amp.local'));
+
+    const ampEmptyHtml = await renderView('amp/index', { title: 'Amp', ampHost: undefined, urlPrefix: '' });
+    assert.ok(ampEmptyHtml.includes('No amplifier configured'));
+
+    const hsHtml = await renderView('hs100/index', { title: 'HS100', plugsData: { Lamp: { state: true } }, urlPrefix: '' });
+    assert.ok(hsHtml.includes('Lamp is on') && hsHtml.includes('/{plugname}'));
+
+    const sonosHtml = await renderView('sonos/index', { title: 'Sonos API', urlPrefix: '' });
+    assert.ok(sonosHtml.includes('Zone Control') && sonosHtml.includes('/zones'));
+  });
+
+  if (typeof globalThis.fetch === 'function') {
+    test('http-fetch helper handles JSON, text, and HTTP errors via native fetch', async () => {
+      const mockServer = http.createServer((req, res) => {
+        if (req.url === '/json') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        } else if (req.url === '/text') {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('<accounts>ok</accounts>');
+        } else {
+          res.writeHead(503, { 'Content-Type': 'text/plain' });
+          res.end('Service Unavailable');
+        }
+      });
+      await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+      const mockPort = mockServer.address().port;
+      try {
+        const json = await fetchJson(`http://127.0.0.1:${mockPort}/json`);
+        assert.deepStrictEqual(json, { ok: true });
+
+        const text = await fetchText(`http://127.0.0.1:${mockPort}/text`);
+        assert.strictEqual(text, '<accounts>ok</accounts>');
+
+        let caught;
+        try {
+          await fetchJson(`http://127.0.0.1:${mockPort}/fail`);
+        } catch (err) {
+          caught = err;
+        }
+        assert.ok(caught instanceof HttpError);
+        assert.strictEqual(caught.statusCode, 503);
+        assert.strictEqual(caught.body, 'Service Unavailable');
+      } finally {
+        await new Promise((resolve) => mockServer.close(resolve));
+      }
+    });
+  }
 
   let passed = 0;
   try {

@@ -1,0 +1,34 @@
+extends ../layout
+
+block content
+  a(href=(urlPrefix || '') + '/') Back
+
+  div.content
+    h1= title
+    div.docs
+      h2 Plug Control
+      each plug, plugName in plugsData
+        p= plugName + ' is ' + (plug.state ? 'on' : 'off')
+          br
+          a(href=plugName + '/on') Turn on
+          br
+          a(href=plugName + '/off') Turn off
+          br
+          a(href=plugName) Get info
+
+    div.docs
+      h2 API Info
+      p
+        span.method GET
+        |
+        |
+        a(href='info') /info
+      p
+        span.method GET
+        |  /{plugname} (get plug data)
+      p
+        span.method GET
+        |  /{plugname}/state (get current state)
+      p
+        span.method GET
+        |  /{plugname}/{state=on|true|off|false}

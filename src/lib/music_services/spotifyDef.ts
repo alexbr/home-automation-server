@@ -1,4 +1,4 @@
-import request from 'request-promise';
+import { fetchJson } from '../helpers/http-fetch.js';
 import settings from '../../settings.js';
 import { info, error } from '../logger.js';
 import type { MusicServiceDef, MusicTrack } from '../../types/index.js';
@@ -89,28 +89,18 @@ const getHeaders = () => {
   };
 };
 
-const getOptions = (url: string) => ({
-  url,
-  headers: getHeaders(),
-  json: true,
-  method: 'POST',
-  form: {
-    grant_type: 'client_credentials',
-  },
-});
-
-const auth = (): Promise<SpotifyTokenResponse> => {
-  const options = getOptions(SPOTIFY_TOKEN_URL);
-  return new Promise((resolve, reject) => {
-    request(options)
-      .then((response: any) => {
-        resolve(mapResponse(response));
-      })
-      .catch((err: unknown) => {
-        error(err);
-        reject(new Error(`Unable to authenticate Spotify with client id: ${clientId}`));
-      });
-  });
+const auth = async (): Promise<SpotifyTokenResponse> => {
+  try {
+    const response = await fetchJson(SPOTIFY_TOKEN_URL, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: new URLSearchParams({ grant_type: 'client_credentials' }),
+    });
+    return mapResponse(response);
+  } catch (err: unknown) {
+    error(err);
+    throw new Error(`Unable to authenticate Spotify with client id: ${clientId}`);
+  }
 };
 
 function getTokenHeaders(): Record<string, string> | null {

@@ -1,4 +1,4 @@
-import request from 'request-promise';
+import { fetchJson, fetchText } from '../helpers/http-fetch.js';
 import { info } from '../logger.js';
 import appleDef from '../music_services/appleDef.js';
 import spotifyDef from '../music_services/spotifyDef.js';
@@ -44,8 +44,7 @@ async function getAccountId(player: any, service: string): Promise<void> {
   accountId = '';
 
   if (service !== 'library') {
-    const request_ = { url: player.baseUrl + '/status/accounts', json: false };
-    const res: string = await request(request_);
+    const res = await fetchText(player.baseUrl + '/status/accounts');
     const actLoc = res.indexOf(player.system.getServiceType(serviceNames[service]));
     if (actLoc !== -1) {
       const idLoc = res.indexOf('<UN>', actLoc) + 4;
@@ -55,15 +54,6 @@ async function getAccountId(player: any, service: string): Promise<void> {
       accountSN = res.substring(snLoc, res.indexOf('"', snLoc));
     }
   }
-}
-
-function getRequestOptions(serviceDef: MusicServiceDef, url: string) {
-  const headers = serviceDef.headers();
-  return {
-    url,
-    json: true,
-    headers,
-  };
 }
 
 async function doSearch(service: string, type: string, term: string): Promise<any> {
@@ -148,12 +138,12 @@ async function doSearch(service: string, type: string, term: string): Promise<an
   }
 
   if (serviceDef.country !== '' && country === '') {
-    const res = await request({ url: 'http://ipinfo.io', json: true });
+    const res = await fetchJson<{ country: string }>('http://ipinfo.io');
     country = res.country;
     url += serviceDef.country + country;
     info(`ipinfo search url: ${url}`);
     await authenticate();
-    return request(getRequestOptions(serviceDef, url));
+    return fetchJson(url, { headers: serviceDef.headers() });
   }
 
   if (serviceDef.country !== '') {
@@ -162,7 +152,7 @@ async function doSearch(service: string, type: string, term: string): Promise<an
 
   info(`search url: ${url}`);
   await authenticate();
-  return request(getRequestOptions(serviceDef, url));
+  return fetchJson(url, { headers: serviceDef.headers() });
 }
 
 function loadTracks(_player: any, service: string, type: string, tracksJson: any) {
