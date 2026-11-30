@@ -1,28 +1,42 @@
 import _ from 'lodash';
-import mysql from 'mysql2';
-import type { Pool, RowDataPacket } from 'mysql2';
+import mysql from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import settings from '../settings.js';
 import logger from './logger.js';
 
 const validRooms = settings.validRooms;
 const defaultRoom = settings.defaultRoom === undefined ? '' : settings.defaultRoom;
-const autoSaveRoomAndService = settings.autoSaveRoomAndService === undefined
-  ? false
-  : Boolean(settings.autoSaveRoom);
-const defaultMusicService = settings.defaultMusicService !== undefined
-  && settings.defaultMusicService !== ''
-  ? settings.defaultMusicService
-  : 'presets';
+const autoSaveRoomAndService = Boolean(
+  settings.autoSaveRoomAndService ?? settings.autoSaveRoom ?? false
+);
+const defaultMusicService =
+  settings.defaultMusicService !== undefined && settings.defaultMusicService !== ''
+    ? settings.defaultMusicService
+    : 'presets';
 
 export interface RoomAndService {
   room: string | undefined;
   service: string | undefined;
 }
 
+interface CountRow extends RowDataPacket {
+  c: number;
+}
+
+interface RoomServiceRow extends RowDataPacket {
+  room: string;
+  service: string;
+}
+
 class RoomServiceHelper {
   mysqlPool: Pool | undefined;
 
-  constructor() {
+  constructor(pool?: Pool) {
+    if (pool) {
+      this.mysqlPool = pool;
+      return;
+    }
+
     this.mysqlPool = undefined;
 
     if (settings.db && settings.db.mysql) {
@@ -39,93 +53,76 @@ class RoomServiceHelper {
     }
   }
 
-  changeCurrent(deviceId: string | undefined, room?: string, service?: string): Promise<RoomAndService> {
-    const pool = this.mysqlPool;
-    return new Promise((resolve, reject) => {
-      if (pool) {
-        if (isBlank(room) && isBlank(service)) {
-          return resolve({ room, service });
-        }
-
-        let normalizedRoom = room;
-        let normalizedService = service;
-        if (!isBlank(normalizedService)) {
-          normalizedService = normalizedService.toLowerCase();
-        }
-
-        pool.getConnection((connErr, conn) => {
-          if (connErr) {
-            logger.error(connErr);
-            return reject('An error occurred.');
-          }
-
-          const query = 'select count(*) c from alexa_room_service where device_id = ?';
-          logger.info(`running query '${query}'`);
-          conn.query<RowDataPacket[]>(query, [deviceId], (queryErr, res) => {
-            logger.info(res);
-
-            if (queryErr) {
-              conn.release();
-              logger.error(queryErr);
-              reject('An error occurred.');
-              return;
-            }
-
-            let update: string;
-            let values: unknown[];
-
-            if (res.length > 0 && res[0].c > 0) {
-              let updateExpression = '';
-
-              if (!isBlank(normalizedRoom) && !isBlank(normalizedService)) {
-                updateExpression = 'set room = ?, service = ?';
-                values = [normalizedRoom, normalizedService];
-              } else if (!isBlank(normalizedRoom)) {
-                updateExpression = 'set room = ?';
-                values = [normalizedRoom];
-              } else {
-                updateExpression = 'set service = ?';
-                values = [normalizedService];
-              }
-
-              values.push(deviceId);
-              update = `update alexa_room_service ${updateExpression} where device_id = ?`;
-            } else {
-              if (isBlank(normalizedRoom)) {
-                normalizedRoom = defaultRoom;
-              }
-
-              if (isBlank(normalizedService)) {
-                normalizedService = defaultMusicService;
-              }
-
-              values = [deviceId, normalizedRoom, normalizedService];
-              update = 'insert into alexa_room_service (device_id, room, service) values(?, ?, ?)';
-            }
-
-            logger.info(`running update '${update}'`);
-
-            conn.query(update, values, (updateErr) => {
-              conn.release();
-
-              if (updateErr) {
-                logger.error(updateErr);
-                reject('An error occurred.');
-              } else {
-                logger.info('database updated successfully');
-                resolve({ room: normalizedRoom, service: normalizedService });
-              }
-            });
-          });
-        });
-      } else {
-        resolve({ room, service });
-      }
-    });
+  async close(): Promise<void> {
+    if (this.mysqlPool) {
+      await this.mysqlPool.end();
+      this.mysqlPool = undefined;
+    }
   }
 
-  loadRoomAndService(deviceId: string | undefined, room?: string): Promise<RoomAndService> {
-    const self = this;
+  async changeCurrent(
+    deviceId: string | undefined,
+    room?: string,
+    service?: string
+  ): Promise<RoomAndService> {
+    const pool = this.mysqlPool;
+    if (!pool || (isBlank(room) && isBlank(service))) {
+      return { room, service };
+    }
+
+    let normalizedRoom = room;
+    let normalizedService = isBlank(service) ? service : service.toLowerCase();
+
+    try {
+      const countQuery = 'select count(*) c from alexa_room_service where device_id = ?';
+      logger.info(`running query '${countQuery}'`);
+      const [rows] = await pool.query<CountRow[]>(countQuery, [deviceId]);
+      logger.info(rows);
+
+      let update: string;
+      let values: unknown[];
+
+      if (rows.length > 0 && rows[0].c > 0) {
+        let updateExpression: string;
+        if (!isBlank(normalizedRoom) && !isBlank(normalizedService)) {
+          updateExpression = 'set room = ?, service = ?';
+          values = [normalizedRoom, normalizedService];
+        } else if (!isBlank(normalizedRoom)) {
+          updateExpression = 'set room = ?';
+          values = [normalizedRoom];
+        } else {
+          updateExpression = 'set service = ?';
+          values = [normalizedService];
+        }
+
+        values.push(deviceId);
+        update = `update alexa_room_service ${updateExpression} where device_id = ?`;
+      } else {
+        if (isBlank(normalizedRoom)) {
+          normalizedRoom = defaultRoom;
+        }
+        if (isBlank(normalizedService)) {
+          normalizedService = defaultMusicService;
+        }
+
+        values = [deviceId, normalizedRoom, normalizedService];
+        update = 'insert into alexa_room_service (device_id, room, service) values(?, ?, ?)';
+      }
+
+      logger.info(`running update '${update}'`);
+      await pool.query(update, values);
+      logger.info('database updated successfully');
+      return { room: normalizedRoom, service: normalizedService };
+    } catch (err) {
+      logger.error(err);
+      throw 'An error occurred.';
+    }
+  }
+
+  async loadRoomAndService(
+    deviceId: string | undefined,
+    room?: string
+  ): Promise<RoomAndService> {
     let currentRoom = room;
     let service = '';
 
@@ -136,140 +133,106 @@ class RoomServiceHelper {
       if (!foundRoom) {
         const message = `invalid room ${currentRoom}`;
         logger.error(message);
-        return Promise.reject(message);
+        throw message;
       }
-
       currentRoom = foundRoom;
     }
 
-    function checkDefaults(): { room: string; service: string } {
+    const resolveDefaults = (): { room: string; service: string } => {
       if (isBlank(currentRoom)) {
         currentRoom = defaultRoom;
       }
-
       if (isBlank(service)) {
         service = defaultMusicService;
       }
-
       return { room: currentRoom, service };
+    };
+
+    const pool = this.mysqlPool;
+    if (!deviceId || !pool) {
+      const defaults = resolveDefaults();
+      return { room: findValidRoom(defaults.room), service: defaults.service };
     }
 
-    function addCurrent(): Promise<RoomAndService> {
-      return new Promise((resolve, reject) => {
-        const defaults = checkDefaults();
-        const pool = self.mysqlPool;
-        if (!pool) {
-          return resolve(defaults);
-        }
-
-        pool.getConnection((connErr, conn) => {
-          if (connErr) {
-            return reject(connErr);
-          }
-
-          const values = [deviceId, defaults.room, defaults.service];
-          const query = 'insert into alexa_room_service (device_id, room, service) values(?, ?, ?)';
-
-          logger.info(`running update '${query}'`);
-
-          conn.query(query, values, (insertErr) => {
-            conn.release();
-
-            if (insertErr) {
-              logger.error(insertErr);
-              reject('An error occurred.');
-            } else {
-              logger.info('database updated successfully');
-              resolve(defaults);
-            }
-          });
-        });
-      });
+    if (!isBlank(service) && !isBlank(currentRoom)) {
+      return { room: findValidRoom(currentRoom), service };
     }
 
-    function readCurrent(): Promise<RoomAndService> {
-      let newRoom: string | undefined;
-      let newService: string | undefined;
+    const saved = await this.readOrInsertCurrent(pool, deviceId, currentRoom, service, resolveDefaults);
+    return {
+      service: isBlank(service) ? saved.service : service,
+      room: isBlank(currentRoom) ? findValidRoom(saved.room) : findValidRoom(currentRoom),
+    };
+  }
 
-      return new Promise((resolve, reject) => {
-        const pool = self.mysqlPool;
-        if (!pool) {
-          return resolve(checkDefaults());
-        }
+  private async readOrInsertCurrent(
+    pool: Pool,
+    deviceId: string,
+    room: string | undefined,
+    service: string,
+    resolveDefaults: () => { room: string; service: string }
+  ): Promise<RoomAndService> {
+    let currentRoom = room;
+    let currentService = service;
+    let newRoom: string | undefined;
+    let newService: string | undefined;
 
-        pool.getConnection((connErr, conn) => {
-          if (connErr) {
-            return reject(connErr);
-          }
+    const query = 'select room, service from alexa_room_service where device_id = ?';
+    let rows: RoomServiceRow[] = [];
+    let queryFailed = false;
 
-          const query = 'select room, service from alexa_room_service where device_id = ?';
-
-          conn.query<RowDataPacket[]>(query, [deviceId], (queryErr, res) => {
-            conn.release();
-
-            // Autosave the input room and service if there is none saved
-            if (queryErr || !res || res.length === 0) {
-              return resolve(addCurrent());
-            }
-
-            if (isBlank(currentRoom)) {
-              currentRoom = res[0].room;
-            } else if (currentRoom !== res[0].room) {
-              newRoom = currentRoom;
-            }
-
-            if (isBlank(service)) {
-              service = res[0].service;
-            } else if (service !== res[0].service) {
-              newService = service;
-            }
-
-            logger.info(`room=${currentRoom}, newRoom=${newRoom}, service=${service}, newService=${newService}`);
-
-            if (isBlank(newRoom) && isBlank(newService)) {
-              logger.info(`returning room=${currentRoom}, service=${service}`);
-              resolve({ room: currentRoom, service });
-            } else {
-              if (isBlank(newRoom)) {
-                newRoom = currentRoom;
-              }
-
-              if (isBlank(newService)) {
-                newService = service;
-              }
-
-              if (autoSaveRoomAndService) {
-                logger.info(`changing to newRoom=${newRoom}, newService=${newService}`);
-                resolve(self.changeCurrent(deviceId, newRoom, newService));
-              } else {
-                resolve({ room: newRoom, service: newService });
-              }
-            }
-          });
-        });
-      });
+    try {
+      const [result] = await pool.query<RoomServiceRow[]>(query, [deviceId]);
+      rows = result;
+    } catch (err) {
+      logger.error(err);
+      queryFailed = true;
     }
 
-    return new Promise((resolve, reject) => {
-      if (deviceId && self.mysqlPool) {
-        if (isBlank(service) || isBlank(currentRoom)) {
-          readCurrent()
-            .then((res) => {
-              const resolved: RoomAndService = {
-                service: isBlank(service) ? res.service : service,
-                room: isBlank(currentRoom) ? findValidRoom(res.room) : findValidRoom(currentRoom),
-              };
-              resolve(resolved);
-            })
-            .catch(reject);
-        } else {
-          resolve({ room: findValidRoom(currentRoom), service });
-        }
-      } else {
-        const defaults = checkDefaults();
-        resolve({ room: findValidRoom(defaults.room), service: defaults.service });
+    if (queryFailed || !rows || rows.length === 0) {
+      const defaults = resolveDefaults();
+      const insertQuery = 'insert into alexa_room_service (device_id, room, service) values(?, ?, ?)';
+      logger.info(`running update '${insertQuery}'`);
+      try {
+        await pool.query(insertQuery, [deviceId, defaults.room, defaults.service]);
+        logger.info('database updated successfully');
+        return defaults;
+      } catch (err) {
+        logger.error(err);
+        throw 'An error occurred.';
       }
-    });
+    }
+
+    if (isBlank(currentRoom)) {
+      currentRoom = rows[0].room;
+    } else if (currentRoom !== rows[0].room) {
+      newRoom = currentRoom;
+    }
+
+    if (isBlank(currentService)) {
+      currentService = rows[0].service;
+    } else if (currentService !== rows[0].service) {
+      newService = currentService;
+    }
+
+    logger.info(
+      `room=${currentRoom}, newRoom=${newRoom}, service=${currentService}, newService=${newService}`
+    );
+
+    if (isBlank(newRoom) && isBlank(newService)) {
+      logger.info(`returning room=${currentRoom}, service=${currentService}`);
+      return { room: currentRoom, service: currentService };
+    }
+
+    const targetRoom = isBlank(newRoom) ? currentRoom : newRoom;
+    const targetService = isBlank(newService) ? currentService : newService;
+
+    if (autoSaveRoomAndService) {
+      logger.info(`changing to newRoom=${targetRoom}, newService=${targetService}`);
+      return this.changeCurrent(deviceId, targetRoom, targetService);
+    }
+
+    return { room: targetRoom, service: targetService };
   }
 }
 

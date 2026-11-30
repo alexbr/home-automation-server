@@ -1,9 +1,5 @@
-import path from 'path';
-import requireDir from './helpers/require-dir.js';
-import dirname from './helpers/dirname.js';
+import { registerAllActions } from './actions/index.js';
 import type { Settings, SonosActionHandler, SonosActionOptions, SonosApiLike } from '../types/index.js';
-
-const dirName = dirname(import.meta.url);
 
 class SonosAPI implements SonosApiLike {
   settings: Settings;
@@ -14,7 +10,6 @@ class SonosAPI implements SonosApiLike {
     this.loadActions();
   }
 
-  // this handles registering of all actions
   registerAction(action: string, handler: SonosActionHandler): void {
     this.actions[action] = handler;
   }
@@ -38,10 +33,7 @@ class SonosAPI implements SonosApiLike {
   }
 
   loadActions(): void {
-    // load modularized actions from dist/lib/actions
-    requireDir(path.join(dirName, 'actions'), (registerAction: (api: SonosApiLike) => void) => {
-      registerAction(this);
-    });
+    registerAllActions(this);
   }
 }
 

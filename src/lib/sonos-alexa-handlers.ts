@@ -27,11 +27,9 @@ import type { MusicTrack, SonosApiLike, SonosDiscovery } from '../types/index.js
 
 const { getRequestType, getIntentName } = Ask;
 
-const defaultApi = new SonosAPI(settings);
 const shortResponse = false;
 const funnyResponse = false;
 const maxSearchTracks = 5;
-const defaultRoomService = new RoomServiceHelper();
 
 interface AlexaRequestContext {
   intent: Intent | undefined;
@@ -65,9 +63,9 @@ class AlexaHandler {
 
   constructor(discovery: SonosDiscovery, deps: AlexaHandlerDeps = {}) {
     this.discovery = discovery;
-    this.api = deps.sonosApi || defaultApi;
-    this.roomService = deps.roomServiceHelper || defaultRoomService;
-    this.ampSendCmd = deps.ampSendCmd || sendCmd;
+    this.api = deps.sonosApi ?? new SonosAPI(settings);
+    this.roomService = deps.roomServiceHelper ?? new RoomServiceHelper();
+    this.ampSendCmd = deps.ampSendCmd ?? sendCmd;
   }
 
   getRequestInterceptors(): RequestInterceptor[] {

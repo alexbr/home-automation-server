@@ -8,6 +8,8 @@ import SonosAlexa from '../dist/routes/sonos-alexa.js';
 import settings from '../dist/settings.js';
 import { checkAuth } from '../dist/lib/basic-auth.js';
 import { fetchJson, fetchText, HttpError } from '../dist/lib/helpers/http-fetch.js';
+import SonosAPI from '../dist/lib/sonos-api.js';
+import RoomServiceHelper from '../dist/lib/room-service-helper.js';
 
 function postJson(port, path, payload, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -419,6 +421,67 @@ async function runTests() {
 
     const sonosHtml = await renderView('sonos/index', { title: 'Sonos API', urlPrefix: '' });
     assert.ok(sonosHtml.includes('Zone Control') && sonosHtml.includes('/zones'));
+  });
+
+  test('SonosAPI registers all actions synchronously without startup race', async () => {
+    const api = new SonosAPI(settings);
+    for (const action of ['play', 'pause', 'search', 'musicsearch', 'zones', 'volume', 'preset', 'sleep']) {
+      assert.strictEqual(typeof api.actions[action], 'function', `expected action ${action} to be registered`);
+    }
+  });
+
+  test('RoomServiceHelper uses mysql2/promise pool for read, insert, update, and close', async () => {
+    const queries = [];
+    let ended = false;
+    const rowsByDevice = new Map();
+
+    const mockPool = {
+      query: async (sql, params) => {
+        queries.push({ sql, params });
+        if (sql.startsWith('select count(*)')) {
+          const exists = rowsByDevice.has(params[0]) ? 1 : 0;
+          return [[{ c: exists }]];
+        }
+        if (sql.startsWith('select room, service')) {
+          const row = rowsByDevice.get(params[0]);
+          return [row ? [row] : []];
+        }
+        if (sql.startsWith('insert into alexa_room_service')) {
+          rowsByDevice.set(params[0], { room: params[1], service: params[2] });
+          return [{ affectedRows: 1 }];
+        }
+        if (sql.startsWith('update alexa_room_service')) {
+          const deviceId = params[params.length - 1];
+          const cur = rowsByDevice.get(deviceId) || { room: '', service: '' };
+          if (sql.includes('set room = ?, service = ?')) {
+            rowsByDevice.set(deviceId, { room: params[0], service: params[1] });
+          } else if (sql.includes('set room = ?')) {
+            rowsByDevice.set(deviceId, { room: params[0], service: cur.service });
+          } else if (sql.includes('set service = ?')) {
+            rowsByDevice.set(deviceId, { room: cur.room, service: params[0] });
+          }
+          return [{ affectedRows: 1 }];
+        }
+        return [[]];
+      },
+      end: async () => {
+        ended = true;
+      },
+    };
+
+    const helper = new RoomServiceHelper(mockPool);
+    await helper.changeCurrent('dev-1', 'Kitchen', 'Spotify');
+    assert.deepStrictEqual(rowsByDevice.get('dev-1'), { room: 'Kitchen', service: 'spotify' });
+
+    await helper.changeCurrent('dev-1', 'Living Room');
+    assert.deepStrictEqual(rowsByDevice.get('dev-1'), { room: 'Living Room', service: 'spotify' });
+
+    const loaded = await helper.loadRoomAndService('dev-1');
+    assert.strictEqual(loaded.service, 'spotify');
+
+    await helper.close();
+    assert.strictEqual(ended, true);
+    assert.ok(queries.length >= 5);
   });
 
   if (typeof globalThis.fetch === 'function') {

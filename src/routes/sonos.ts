@@ -11,9 +11,9 @@ class Sonos {
   discovery: SonosDiscovery;
   api: SonosAPI;
 
-  constructor(discovery: SonosDiscovery) {
+  constructor(discovery: SonosDiscovery, api?: SonosAPI) {
     this.discovery = discovery;
-    this.api = new SonosAPI(settings);
+    this.api = api ?? new SonosAPI(settings);
 
     this.router.all('*', checkAuth(settings));
 

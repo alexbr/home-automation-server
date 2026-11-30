@@ -9,6 +9,8 @@ import Sonos from './routes/sonos.js';
 import amp from './routes/amp.js';
 import hs100 from './routes/hs100.js';
 import SonosAlexa from './routes/sonos-alexa.js';
+import SonosAPI from './lib/sonos-api.js';
+import RoomServiceHelper from './lib/room-service-helper.js';
 import settings from './settings.js';
 import SonosSystem from 'sonos-discovery';
 import dirname from './lib/helpers/dirname.js';
@@ -19,6 +21,8 @@ const projectRoot = path.resolve(dirname(import.meta.url), '..');
 logger.info('log level', process.env.NODE_LOG_LEVEL);
 
 const discovery = new SonosSystem(settings);
+const sonosApi = new SonosAPI(settings);
+const roomServiceHelper = new RoomServiceHelper();
 
 const app = express();
 
@@ -63,10 +67,15 @@ app.use('/', index);
 // Sonos via Echo w/ Lambda
 // Serve up static files from the webroot
 const sonosStatic = express.static(settings.webroot + '/sonos');
-const sonos = new Sonos(discovery);
+const sonos = new Sonos(discovery, sonosApi);
 app.use('/sonos', sonosStatic, sonos.getRouter());
 
-const sonosAlexa = new SonosAlexa(discovery);
+const sonosAlexa = new SonosAlexa(discovery, {
+  handlerDeps: {
+    sonosApi,
+    roomServiceHelper,
+  },
+});
 app.use('/sonos-alexa', sonosStatic, sonosAlexa.getRouter());
 
 // Amp control
@@ -101,5 +110,9 @@ app.use((err: HttpError, req: Request, res: Response, next: NextFunction) => {
   res.status(err.status || 500);
   res.render('error');
 });
+
+export async function shutdownResources(): Promise<void> {
+  await roomServiceHelper.close();
+}
 
 export default app;
