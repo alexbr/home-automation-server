@@ -1,0 +1,10 @@
+# Enforce LF line endings across Windows, WSL, and Linux
+* text=auto eol=lf
+
+# Explicitly mark binary assets
+*.png binary
+*.gif binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.mp3 binary
