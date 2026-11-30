@@ -183,13 +183,13 @@ function getSearchTerm(_type: string, _term: string, artist: string, album: stri
   let newTerm = '';
 
   if (album !== '') {
-    newTerm = `"album: ${album}"`;
+    newTerm = `album: ${album}`;
   }
   if (artist !== '') {
-    newTerm = `${newTerm} "artist: ${artist}"`;
+    newTerm = `${newTerm} artist: ${artist}`;
   }
   if (track !== '') {
-    newTerm = `${newTerm} "track: ${track}"`;
+    newTerm = `${newTerm} track: ${track}`;
   }
 
   return encodeURIComponent(newTerm);
