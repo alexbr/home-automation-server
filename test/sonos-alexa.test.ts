@@ -720,15 +720,15 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     const spotifyDef = getMusicService('spotify');
     const parsedTrack = parseSearchTerm('spotify', 'song', 'track:Wish You Were Here artist:Pink Floyd', spotifyDef);
     assert.equal(parsedTrack.searchType, 1);
-    assert.equal(decodeURIComponent(parsedTrack.newTerm), ' "artist: Pink Floyd" "track: Wish You Were Here"');
+    assert.equal(decodeURIComponent(parsedTrack.newTerm), ' artist: Pink Floyd track: Wish You Were Here');
 
     const parsedArtist = parseSearchTerm('spotify', 'song', 'artist:Led Zeppelin', spotifyDef);
     assert.equal(parsedArtist.searchType, 2);
-    assert.equal(decodeURIComponent(parsedArtist.newTerm), ' "artist: Led Zeppelin"');
+    assert.equal(decodeURIComponent(parsedArtist.newTerm), ' artist: Led Zeppelin');
 
     const parsedAlbum = parseSearchTerm('spotify', 'album', 'album:Dark Side of the Moon artist:Pink Floyd', spotifyDef);
     assert.equal(parsedAlbum.searchType, 0);
-    assert.equal(decodeURIComponent(parsedAlbum.newTerm), '"album: Dark Side of the Moon" "artist: Pink Floyd"');
+    assert.equal(decodeURIComponent(parsedAlbum.newTerm), 'album: Dark Side of the Moon artist: Pink Floyd');
   });
 
   it('fetchWithAuthRetry clears stale token and retries once on HTTP 401', async () => {
