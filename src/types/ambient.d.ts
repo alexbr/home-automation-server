@@ -23,10 +23,6 @@ declare module 'tplink-smarthome-api' {
   }
 }
 
-declare module 'music-metadata' {
-  export function parseFile(filePath: string, options?: any): Promise<any>;
-}
-
 declare module 'json5' {
   const JSON5: {
     parse(text: string, reviver?: any): any;

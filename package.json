@@ -27,7 +27,6 @@
     "lodash": "^4.17.20",
     "moment": "^2.29.1",
     "morgan": "^1.10.0",
-    "music-metadata": "^3.8.0",
     "mysql2": "^3.14.1",
     "pug": "^3.0.3",
     "sonos-discovery": "github:alexbr/node-sonos-discovery",
