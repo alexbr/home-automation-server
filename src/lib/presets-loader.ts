@@ -6,15 +6,16 @@ import { warn, debug, info } from './logger.js';
 import tryLoadJson from './helpers/try-load-json.js';
 import settings from '../settings.js';
 import dirname from './helpers/dirname.js';
+import type { SonosPreset } from '../types/index.js';
 
 // Compiled to dist/lib/presets-loader.js -> project root is two directories up
 const projectRoot = resolve(dirname(import.meta.url), '../..');
 
 const PRESETS_PATH = settings.presetDir;
 const PRESETS_FILENAME = join(projectRoot, 'presets.json');
-const presets: Record<string, any> = {};
+const presets: Record<string, SonosPreset> = {};
 
-function readPresetsFromDir(targetPresets: Record<string, any>, presetPath: string): void {
+function readPresetsFromDir(targetPresets: Record<string, SonosPreset>, presetPath: string): void {
   let files: string[];
   try {
     files = readdirSync(presetPath);
@@ -45,18 +46,18 @@ function readPresetsFromDir(targetPresets: Record<string, any>, presetPath: stri
         return;
       }
 
-      targetPresets[presetName] = preset;
+      targetPresets[presetName] = preset as SonosPreset;
     });
 }
 
-async function readPresetsFromFile(targetPresets: Record<string, any>, filename: string): Promise<void> {
+async function readPresetsFromFile(targetPresets: Record<string, SonosPreset>, filename: string): Promise<void> {
   try {
     const presetStat = statSync(filename);
     if (!presetStat.isFile()) {
       return;
     }
 
-    const filePresets = await import(pathToFileURL(filename).href);
+    const filePresets = (await import(pathToFileURL(filename).href)) as Record<string, SonosPreset>;
     Object.keys(filePresets).forEach((presetName) => {
       targetPresets[presetName] = filePresets[presetName];
     });
@@ -89,9 +90,13 @@ try {
     }
     watchTimeout = setTimeout(initPresets, 200);
   });
-} catch (e: any) {
+} catch (e: unknown) {
   warn(`Could not start watching dir ${PRESETS_PATH}, will not auto reload any presets. Make sure the dir exists`);
-  warn(e.message);
+  warn(e instanceof Error ? e.message : String(e));
 }
 
+/**
+ * Live map of named Sonos presets loaded from `presets.json` and JSON files in `settings.presetDir`.
+ * Automatically reloads when files inside `settings.presetDir` change.
+ */
 export default presets;

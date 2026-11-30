@@ -1,41 +1,43 @@
 import logger from '../logger.js';
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosDiscovery, SonosPlayer } from '../../types/index.js';
 
 let pausedPlayers: string[] = [];
 
-function pauseAll(player: any, values: any[]): Promise<any> {
+function pauseAll(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   logger.debug('pausing all players');
+  const delayMins = Number(values[0]);
 
-  if (values[0] && values[0] > 0) {
-    logger.debug('in', values[0], 'minutes');
+  if (delayMins > 0) {
+    logger.debug('in', delayMins, 'minutes');
     setTimeout(() => {
-      doPauseAll(player.system);
-    }, values[0] * 1000 * 60);
+      void doPauseAll(player.system);
+    }, delayMins * 1000 * 60);
     return Promise.resolve();
   }
 
   return doPauseAll(player.system);
 }
 
-function resumeAll(player: any, values: any[]): Promise<any> {
+function resumeAll(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   logger.debug('resuming all players');
+  const delayMins = Number(values[0]);
 
-  if (values[0] && values[0] > 0) {
-    logger.debug('in', values[0], 'minutes');
+  if (delayMins > 0) {
+    logger.debug('in', delayMins, 'minutes');
     setTimeout(() => {
-      doResumeAll(player.system);
-    }, values[0] * 1000 * 60);
+      void doResumeAll(player.system);
+    }, delayMins * 1000 * 60);
     return Promise.resolve();
   }
 
   return doResumeAll(player.system);
 }
 
-function doPauseAll(system: any): Promise<any[]> {
+function doPauseAll(system: SonosDiscovery): Promise<unknown[]> {
   pausedPlayers = [];
   const promises = system.zones
-    .filter((zone: any) => zone.coordinator.state.playbackState === 'PLAYING')
-    .map((zone: any) => {
+    .filter((zone) => zone.coordinator.state.playbackState === 'PLAYING')
+    .map((zone) => {
       pausedPlayers.push(zone.uuid);
       const player = system.getPlayerByUUID(zone.uuid);
       return player.pause();
@@ -43,7 +45,7 @@ function doPauseAll(system: any): Promise<any[]> {
   return Promise.all(promises);
 }
 
-function doResumeAll(system: any): Promise<any[]> {
+function doResumeAll(system: SonosDiscovery): Promise<unknown[]> {
   const promises = pausedPlayers.map((uuid) => {
     const player = system.getPlayerByUUID(uuid);
     return player.play();
@@ -55,6 +57,7 @@ function doResumeAll(system: any): Promise<any[]> {
   return Promise.all(promises);
 }
 
+/** Registers the `pauseall` and `resumeall` Sonos system-wide playback actions. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('pauseall', pauseAll);
   api.registerAction('resumeall', resumeAll);

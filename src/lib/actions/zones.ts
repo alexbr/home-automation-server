@@ -1,6 +1,6 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer, SonosZone } from '../../types/index.js';
 
-function simplifyPlayer(player: any) {
+function simplifyPlayer(player: SonosPlayer) {
   return {
     uuid: player.uuid,
     state: player.state,
@@ -11,7 +11,7 @@ function simplifyPlayer(player: any) {
   };
 }
 
-function simplifyZones(zonesList: any[]) {
+function simplifyZones(zonesList: SonosZone[]) {
   return zonesList.map((zone) => ({
     uuid: zone.uuid,
     coordinator: simplifyPlayer(zone.coordinator),
@@ -19,10 +19,11 @@ function simplifyZones(zonesList: any[]) {
   }));
 }
 
-function zones(player: any): Promise<any[]> {
+function zones(player: SonosPlayer): Promise<ReturnType<typeof simplifyZones>> {
   return Promise.resolve(simplifyZones(player.system.zones));
 }
 
+/** Registers the `zones` Sonos action to return the current Sonos zone topology. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('zones', zones);
 }

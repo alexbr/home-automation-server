@@ -1,7 +1,29 @@
 import { fetchJson } from '../helpers/http-fetch.js';
 import settings from '../../settings.js';
 import { info, error } from '../logger.js';
-import type { MusicServiceDef, MusicTrack } from '../../types/index.js';
+import type { MusicServiceDef, MusicTrack, MusicTracksResult, SonosPlayer } from '../../types/index.js';
+
+interface SpotifyRawTokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+interface SpotifyItem {
+  id: string;
+  name: string;
+  uri: string;
+  album_type?: string;
+  available_markets?: string[];
+  artists?: Array<{ id: string; name: string }>;
+}
+
+interface SpotifySearchResponse {
+  albums?: { items: SpotifyItem[] };
+  artists?: { items: SpotifyItem[] };
+  playlists?: { items: SpotifyItem[] };
+  tracks?: { items: SpotifyItem[] };
+}
 
 let clientId = '';
 let clientSecret = '';
@@ -37,7 +59,7 @@ const spotifyDef: MusicServiceDef = {
     collection: '10052064spotify%3aartist%3a',
     album: '00020000album:',
     song: '00020000track:',
-    station: '00052064spotify%3aartist%3a',
+    station: '00050064spotify%3aartist%3a',
     playlist: '00020000playlist:',
   },
   object: {
@@ -68,7 +90,7 @@ interface SpotifyTokenResponse {
   expiresIn: number;
 }
 
-const mapResponse = (response: any): SpotifyTokenResponse => ({
+const mapResponse = (response: SpotifyRawTokenResponse): SpotifyTokenResponse => ({
   accessToken: response.access_token,
   tokenType: response.token_type,
   expiresIn: response.expires_in,
@@ -92,7 +114,7 @@ const getHeaders = () => {
 
 const auth = async (): Promise<SpotifyTokenResponse> => {
   try {
-    const response = await fetchJson(SPOTIFY_TOKEN_URL, {
+    const response = await fetchJson<SpotifyRawTokenResponse>(SPOTIFY_TOKEN_URL, {
       method: 'POST',
       headers: getHeaders(),
       body: new URLSearchParams({ grant_type: 'client_credentials' }),
@@ -100,7 +122,7 @@ const auth = async (): Promise<SpotifyTokenResponse> => {
     return mapResponse(response);
   } catch (err: unknown) {
     error(err);
-    throw new Error(`Unable to authenticate Spotify with client id: ${clientId}`);
+    throw new Error(`Unable to authenticate Spotify with client id: ${clientId}`, { cause: err });
   }
 };
 
@@ -150,7 +172,7 @@ function getServiceToken(): string {
   return `SA_RINCON${serviceType}_X_#Svc${serviceType}-0-Token`;
 }
 
-function setService(player: any, _p_accountId: string, p_accountSN: string | number, p_country: string): void {
+function setService(player: SonosPlayer, _p_accountId: string, p_accountSN: string | number, p_country: string): void {
   sid = player.system.getServiceId('Spotify');
   serviceType = player.system.getServiceType('Spotify');
   accountSN = p_accountSN;
@@ -161,13 +183,13 @@ function getSearchTerm(_type: string, _term: string, artist: string, album: stri
   let newTerm = '';
 
   if (album !== '') {
-    newTerm = 'album:' + album;
+    newTerm = `"album: ${album}"`;
   }
   if (artist !== '') {
-    newTerm += (newTerm ? ' ' : '') + 'artist:' + artist;
+    newTerm = `${newTerm} "artist: ${artist}"`;
   }
   if (track !== '') {
-    newTerm += (newTerm ? ' ' : '') + 'track:' + track;
+    newTerm = `${newTerm} "track: ${track}"`;
   }
 
   return encodeURIComponent(newTerm);
@@ -183,25 +205,25 @@ function getMetadata(type: string, id: string, name: string, title: string, pare
   return `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="${id}" parentID="${resolvedParentUri}" restricted="true"><dc:title>${displayTitle}</dc:title><upnp:class>object.${objectType}</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">${token}</desc></item></DIDL-Lite>`;
 }
 
-function getURIandMetadata(type: string, resList: any): { uri: string; metadata: string } {
-  let items: any[] = [];
+function getURIandMetadata(type: string, resList: unknown): { uri: string; metadata: string } {
+  const data = resList as SpotifySearchResponse;
+  let items: SpotifyItem[] = [];
 
-  if (type === 'album') {
-    items = resList.albums.items;
-  } else if (type === 'station') {
-    items = resList.artists.items;
-  } else if (type === 'playlist') {
-    items = resList.playlists.items;
+  if (type === 'album' && data.albums) {
+    items = data.albums.items;
+  } else if (type === 'station' && data.artists) {
+    items = data.artists.items;
+  } else if (type === 'playlist' && data.playlists) {
+    items = data.playlists.items;
   }
 
   const Id = items[0].id;
   const Title = items[0].name + (type === 'station' ? ' Radio' : '');
-  let Name = Title.toLowerCase().replace(' radio', '').replace('radio ', '');
   const MetadataID = spotifyDef.metastart[type] + encodeURIComponent(Id);
-  Name = type === 'album' || type === 'playlist' ? Title.toLowerCase() : Id;
+  const Name = type === 'album' || type === 'playlist' ? Title.toLowerCase() : Id;
   let parentUri = spotifyDef.parent[type] + Name;
 
-  if (type === 'album' && items[0].album_type === 'compilation') {
+  if (type === 'album' && items[0].album_type === 'compilation' && items[0].artists?.[0]) {
     parentUri = (spotifyDef.parent.compilation || spotifyDef.parent.collection) + items[0].artists[0].id;
   }
 
@@ -211,15 +233,17 @@ function getURIandMetadata(type: string, resList: any): { uri: string; metadata:
   };
 }
 
-function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: boolean; queueTracks: MusicTrack[] } {
-  const tracks = {
+function loadTracks(_type: string, tracksJson: unknown): MusicTracksResult {
+  const data = tracksJson as SpotifySearchResponse;
+  const tracks: MusicTracksResult = {
     count: 0,
     isArtist: false,
-    queueTracks: [] as MusicTrack[],
+    queueTracks: [],
   };
 
-  if (tracksJson.tracks.items.length > 0) {
-    tracks.queueTracks = tracksJson.tracks.items.reduce((tracksArray: MusicTrack[], track: any) => {
+  const rawItems = data.tracks?.items ?? [];
+  if (rawItems.length > 0) {
+    tracks.queueTracks = rawItems.reduce((tracksArray: MusicTrack[], track) => {
       info(`got track ${track.name}`);
       if (
         !track.available_markets
@@ -239,7 +263,7 @@ function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: 
 
           tracksArray.push({
             trackName: track.name,
-            artistName: track.artists.length > 0 ? track.artists[0].name : '',
+            artistName: track.artists && track.artists.length > 0 ? track.artists[0].name : '',
             uri,
             metadata,
           });
@@ -255,20 +279,22 @@ function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: 
   return tracks;
 }
 
-function isEmpty(type: string, resList: any): boolean {
+function isEmpty(type: string, resList: unknown): boolean {
+  const data = resList as SpotifySearchResponse;
   let count = 0;
 
   if (type === 'album') {
-    count = resList.albums.items.length;
+    count = data.albums?.items.length ?? 0;
   } else if (type === 'song') {
-    count = resList.tracks.items.length;
+    count = data.tracks?.items.length ?? 0;
   } else if (type === 'station') {
-    count = resList.artists.items.length;
+    count = data.artists?.items.length ?? 0;
   } else if (type === 'playlist') {
-    count = resList.playlists.items.length;
+    count = data.playlists?.items.length ?? 0;
   }
 
   return count === 0;
 }
 
+/** Spotify Web API search service definition with cached OAuth client-credentials authentication. */
 export default spotifyDef;

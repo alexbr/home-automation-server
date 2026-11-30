@@ -3,6 +3,10 @@ import { warn } from './logger.js';
 import { parse } from 'basic-auth';
 import type { Settings } from '../types/index.js';
 
+/**
+ * Creates Express middleware enforcing HTTP Basic Authentication when `settings.auth` is configured.
+ * Passes requests straight through when `settings.auth` is omitted.
+ */
 export function checkAuth(settings: Settings): RequestHandler {
   return (req, res, next) => {
     if (!settings.auth) {

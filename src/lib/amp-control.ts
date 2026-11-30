@@ -1,10 +1,20 @@
 import { get } from 'http';
 import { info, error } from './logger.js';
 
+/** Optional parameters for amplifier commands. */
 export interface AmpCommandOptions {
+  /** Step increment for `volup` and `voldown` commands. */
   amount?: number | string;
 }
 
+/**
+ * Sends an HTTP command to a LAN amplifier controller (e.g. `pwron`, `pwroff`, `volup`, `mute`).
+ *
+ * @param ampHost Hostname or IP address of the amplifier controller.
+ * @param cmd Command path segment to invoke.
+ * @param options Optional command arguments (such as volume step `amount`).
+ * @returns Raw response body returned by the amplifier controller.
+ */
 export function sendCmd(ampHost: string, cmd: string, options?: AmpCommandOptions): Promise<string> {
   let url = `http://${ampHost}/${cmd}`;
   if ((cmd === 'volup' || cmd === 'voldown') && options && options.amount) {

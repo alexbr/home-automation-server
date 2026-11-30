@@ -14,4 +14,5 @@ router.get('/', (_req, res) => {
   });
 });
 
+/** Express router serving the authenticated home automation landing page (`/`). */
 export default router;

@@ -56,4 +56,5 @@ function sendError(res: Response, _msg: unknown): Response {
   return res;
 }
 
+/** Express router exposing the amplifier web UI and command endpoints (`/amp/:cmd`). */
 export default router;

@@ -1,32 +1,55 @@
 declare module 'sonos-discovery' {
-  export default class SonosSystem {
-    zones: any[];
-    constructor(settings?: any);
-    getPlayer(roomName: string): any;
-    getAnyPlayer(): any;
-    applyPreset(preset: any): Promise<any>;
-    [key: string]: any;
+  import type { Settings, SonosDiscovery } from '../types/index.js';
+  export default class SonosSystem implements SonosDiscovery {
+    zones: SonosDiscovery['zones'];
+    players: SonosDiscovery['players'];
+    availableServices?: unknown;
+    constructor(settings?: Partial<Settings>);
+    getPlayer: SonosDiscovery['getPlayer'];
+    getAnyPlayer: SonosDiscovery['getAnyPlayer'];
+    getPlayerByUUID: SonosDiscovery['getPlayerByUUID'];
+    getServiceId: SonosDiscovery['getServiceId'];
+    getServiceType: SonosDiscovery['getServiceType'];
+    getFavorites: SonosDiscovery['getFavorites'];
+    getPlaylists: SonosDiscovery['getPlaylists'];
+    applyPreset: SonosDiscovery['applyPreset'];
+    refreshShareIndex: SonosDiscovery['refreshShareIndex'];
+    on: SonosDiscovery['on'];
+    removeListener: SonosDiscovery['removeListener'];
   }
 }
 
 declare module 'fuse.js' {
-  export default class Fuse<T = any> {
-    constructor(list: T[], options?: any);
-    search(pattern: string): any[];
+  export interface FuseOptions<T> {
+    keys?: Array<keyof T | string>;
+    threshold?: number;
+    distance?: number;
+    maxPatternLength?: number;
+  }
+
+  export default class Fuse<T = unknown> {
+    constructor(list: T[], options?: FuseOptions<T>);
+    search(pattern: string): T[];
   }
 }
 
 declare module 'tplink-smarthome-api' {
+  import type { TplinkPlug } from '../types/index.js';
+
+  export interface DiscoveryEmitter {
+    on(event: 'plug-new' | 'plug-offline', listener: (plug: TplinkPlug) => void): DiscoveryEmitter;
+  }
+
   export class Client {
-    constructor(options?: any);
-    startDiscovery(options?: any): any;
+    constructor(options?: { debug?: boolean });
+    startDiscovery(options?: Record<string, unknown>): DiscoveryEmitter;
   }
 }
 
 declare module 'json5' {
   const JSON5: {
-    parse(text: string, reviver?: any): any;
-    stringify(value: any, replacer?: any, space?: any): string;
+    parse(text: string): unknown;
+    stringify(value: unknown): string;
   };
   export default JSON5;
 }

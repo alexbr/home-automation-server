@@ -1,4 +1,4 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
 function getTuneInMetadata(uri: string, serviceType: string): string {
   return `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
@@ -7,9 +7,9 @@ function getTuneInMetadata(uri: string, serviceType: string): string {
         <desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON${serviceType}_</desc></item></DIDL-Lite>`;
 }
 
-function tuneIn(player: any, values: any[]): Promise<any> {
-  const action = values[0];
-  const tuneInUri = values[1];
+function tuneIn(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  const action = String(values[0]);
+  const tuneInUri = values[1] ? String(values[1]) : '';
 
   if (!tuneInUri) {
     return Promise.reject('Expected TuneIn station id');
@@ -30,6 +30,7 @@ function tuneIn(player: any, values: any[]): Promise<any> {
   return Promise.reject('TuneIn only handles the {play} & {set} action');
 }
 
+/** Registers the `tunein` Sonos action to play a TuneIn radio station by station ID. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('tunein', tuneIn);
 }

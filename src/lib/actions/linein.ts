@@ -1,8 +1,8 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
-function linein(player: any, values: any[]): any {
-  const sourcePlayerName = values[0];
-  let lineinSourcePlayer = player;
+function linein(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  const sourcePlayerName = values[0] ? String(values[0]) : undefined;
+  let lineinSourcePlayer: SonosPlayer | undefined = player;
 
   if (sourcePlayerName) {
     lineinSourcePlayer = player.system.getPlayer(decodeURIComponent(sourcePlayerName));
@@ -17,6 +17,7 @@ function linein(player: any, values: any[]): any {
   return player.coordinator.setAVTransport(uri).then(() => player.coordinator.play());
 }
 
+/** Registers the `linein` Sonos action to switch a player to a line-in audio source. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('linein', linein);
 }

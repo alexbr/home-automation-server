@@ -1,6 +1,6 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
-function services(player: any, values: any[]): Promise<any> {
+function services(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   if (values[0] === 'all') {
     return Promise.resolve(player.system.availableServices);
   }
@@ -8,6 +8,7 @@ function services(player: any, values: any[]): Promise<any> {
   return Promise.resolve();
 }
 
+/** Registers the `services` Sonos action to list configured music services on the Sonos system. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('services', services);
 }

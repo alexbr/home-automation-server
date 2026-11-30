@@ -13,19 +13,28 @@ import type { SonosDiscovery } from '../types/index.js';
 const { SkillBuilders } = Ask;
 const { ExpressAdapter } = AskExpress;
 
+/** Configuration overrides for constructing a `SonosAlexa` route adapter. */
 export interface SonosAlexaOptions {
+  /** Override Alexa Skill ID verification (`null` disables check; defaults to `settings.appId`). */
   appId?: string | null;
+  /** Override `Signature-256` request signature verification (defaults to `settings.alexaVerifySignature ?? true`). */
   verifySignature?: boolean;
+  /** Override 150s request timestamp verification (defaults to `settings.alexaVerifyTimestamp ?? true`). */
   verifyTimestamp?: boolean;
+  /** Optional dependency overrides for `AlexaHandler` (used for sharing instances or unit testing). */
   handlerDeps?: AlexaHandlerDeps;
 }
 
+/**
+ * Express router wrapper that hosts the ASK SDK v2 custom skill via `ask-sdk-express-adapter`.
+ */
 class SonosAlexa {
   router: Router;
   alexaHandler: AlexaHandler;
   skill: Skill;
   adapter: ExpressAdapterType;
 
+  /** Builds the ASK SDK v2 `Skill`, wraps it in `ExpressAdapter`, and registers the `POST /` route. */
   constructor(discovery: SonosDiscovery, options: SonosAlexaOptions = {}) {
     this.router = Router();
     this.alexaHandler = new AlexaHandler(discovery, options.handlerDeps);
@@ -54,10 +63,11 @@ class SonosAlexa {
     this.registerRequestHandler();
   }
 
+  /** Mounts error-logging middleware and `ExpressAdapter` request handlers on `POST /`. */
   registerRequestHandler(): void {
     const logAdapterErrors: RequestHandler = (_req, res, next) => {
       const originalSend = res.send.bind(res);
-      res.send = ((body?: any) => {
+      res.send = ((body?: unknown) => {
         if (res.statusCode >= 400) {
           logger.error(`Alexa request rejected with HTTP ${res.statusCode}:`, body);
         }
@@ -69,6 +79,7 @@ class SonosAlexa {
     this.router.post('/', logAdapterErrors, ...this.adapter.getRequestHandlers());
   }
 
+  /** Returns the configured Express `Router` for mounting at `/sonos-alexa`. */
   getRouter(): Router {
     return this.router;
   }

@@ -1,7 +1,7 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosFavoriteOrPlaylist, SonosPlayer } from '../../types/index.js';
 
-function playlists(player: any, values: any[]): any {
-  return player.system.getPlaylists().then((items: any[]) => {
+function playlists(player: SonosPlayer, values: unknown[]): Promise<SonosFavoriteOrPlaylist[] | string[]> {
+  return player.system.getPlaylists().then((items) => {
     if (values[0] === 'detailed') {
       return items;
     }
@@ -10,6 +10,7 @@ function playlists(player: any, values: any[]): any {
   });
 }
 
+/** Registers the `playlists` Sonos action to list saved Sonos playlists. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('playlists', playlists);
 }

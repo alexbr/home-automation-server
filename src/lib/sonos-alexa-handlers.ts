@@ -23,7 +23,14 @@ import { sendCmd } from './amp-control.js';
 import type { AmpCommandOptions } from './amp-control.js';
 import RoomServiceHelper from './room-service-helper.js';
 import type { RoomAndService } from './room-service-helper.js';
-import type { MusicTrack, SonosApiLike, SonosDiscovery } from '../types/index.js';
+import type {
+  MusicTrack,
+  SonosApiLike,
+  SonosDiscovery,
+  SonosPlayer,
+  SonosPlayerState,
+  SonosZone,
+} from '../types/index.js';
 
 const { getRequestType, getIntentName } = Ask;
 
@@ -42,18 +49,26 @@ interface DebugInfo {
   slots: Record<string, Slot> | undefined;
 }
 
+/** Injectable dependencies for {@link AlexaHandler}, primarily used for sharing services or unit testing. */
 export interface AlexaHandlerDeps {
+  /** Sonos action dispatcher; defaults to a new {@link SonosAPI} instance. */
   sonosApi?: Pick<SonosApiLike, 'handleAction'>;
+  /** Helper for resolving and persisting per-Echo room and music service defaults. */
   roomServiceHelper?: Pick<RoomServiceHelper, 'loadRoomAndService' | 'changeCurrent'>;
+  /** Function for sending commands to an external amplifier controller. */
   ampSendCmd?: (ampHost: string, cmd: string, options?: AmpCommandOptions) => Promise<string>;
 }
 
-interface SonosActionResult {
+interface SonosActionResult<T = unknown> {
   code: number;
   status: string | undefined;
-  response: any;
+  response: T;
 }
 
+/**
+ * Implements Alexa Smart Skill request handlers, interceptors, and error handling
+ * for controlling Sonos playback, music search, playlists/favorites, and amplifier commands.
+ */
 class AlexaHandler {
   discovery: SonosDiscovery;
   api: Pick<SonosApiLike, 'handleAction'>;
@@ -61,6 +76,12 @@ class AlexaHandler {
   ampSendCmd: (ampHost: string, cmd: string, options?: AmpCommandOptions) => Promise<string>;
   debugInfo: DebugInfo | undefined = undefined;
 
+  /**
+   * Creates an Alexa handler controller bound to a Sonos discovery instance.
+   *
+   * @param discovery - Active Sonos discovery service used to locate players and zones.
+   * @param deps - Optional dependency overrides for the Sonos API, room service, and amp control.
+   */
   constructor(discovery: SonosDiscovery, deps: AlexaHandlerDeps = {}) {
     this.discovery = discovery;
     this.api = deps.sonosApi ?? new SonosAPI(settings);
@@ -68,6 +89,10 @@ class AlexaHandler {
     this.ampSendCmd = deps.ampSendCmd ?? sendCmd;
   }
 
+  /**
+   * Returns ASK SDK request interceptors that log incoming envelopes and record
+   * the most recent intent name and slots for `DebugIntent`.
+   */
   getRequestInterceptors(): RequestInterceptor[] {
     return [
       {
@@ -95,6 +120,7 @@ class AlexaHandler {
     ];
   }
 
+  /** Returns ASK SDK response interceptors that log outgoing skill responses. */
   getResponseInterceptors(): ResponseInterceptor[] {
     return [
       {
@@ -105,6 +131,7 @@ class AlexaHandler {
     ];
   }
 
+  /** Returns the catch-all ASK SDK error handler delegating to {@link error}. */
   getErrorHandler(): ErrorHandler {
     return {
       canHandle: () => true,
@@ -114,6 +141,10 @@ class AlexaHandler {
     };
   }
 
+  /**
+   * Builds and returns all ASK SDK request handlers in priority order:
+   * `CanFulfillIntentRequest`, `LaunchRequest`, intent handlers, `SessionEndedRequest`, and fallback.
+   */
   getRequestHandlers(): RequestHandler[] {
     const intentMap: Record<string, (handlerInput: HandlerInput) => Promise<AlexaResponse> | AlexaResponse> = {
       FallbackIntent: async (handlerInput) => {
@@ -283,8 +314,8 @@ class AlexaHandler {
         const type = 'song';
         const values = [service, type, query];
 
-        const actionResponse = await this.sonosAction('search', room, values);
-        const tracks = actionResponse.response?.queueTracks as MusicTrack[] | undefined;
+        const actionResponse = await this.sonosAction<{ queueTracks?: MusicTrack[] }>('search', room, values);
+        const tracks = actionResponse.response?.queueTracks;
 
         if (!tracks || tracks.length === 0) {
           return this.speakAndFinish(responseBuilder, `Sorry, no matches for ${song}.`);
@@ -644,7 +675,7 @@ class AlexaHandler {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
         const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
-        const actionResponse = await this.sonosAction('state', room);
+        const actionResponse = await this.sonosAction<SonosPlayerState>('state', room);
         const stateResponse = actionResponse.response;
         const currentTrack = stateResponse.currentTrack;
         let responseText: string;
@@ -889,6 +920,15 @@ class AlexaHandler {
     ];
   }
 
+  /**
+   * Resolves the target room from the Alexa request context and sends a command to
+   * the room's configured amplifier controller, if one is mapped in `settings.ampControl`.
+   *
+   * @param ctx - Extracted Alexa request context containing intent slots and device ID.
+   * @param cmd - Amplifier command identifier (e.g. `'pwron'`, `'volup'`, `'mute'`).
+   * @param options - Optional command options such as repeat `amount`.
+   * @returns The amp controller response body, or `undefined` if no amp is configured for the room.
+   */
   async sendAmpCommand(ctx: AlexaRequestContext, cmd: string, options?: AmpCommandOptions): Promise<string | undefined> {
     const { intent, deviceId } = ctx;
 
@@ -903,11 +943,27 @@ class AlexaHandler {
     return undefined;
   }
 
+  /**
+   * Plays a specific resolved music track on the given Sonos room via the `playTrack` action.
+   *
+   * @param track - Track descriptor with Sonos URI and DIDL-Lite metadata.
+   * @param room - Target Sonos room name.
+   */
   playTrack(track: MusicTrack, room: string): Promise<SonosActionResult> {
     return this.sonosAction('playTrack', room, [track]);
   }
 
-  async sonosAction(action: string, room?: string | null, values?: any[]): Promise<SonosActionResult> {
+  /**
+   * Invokes a registered Sonos action against a discovered player (or any player when no room is specified).
+   *
+   * @typeParam T - Expected response payload type from the Sonos action.
+   * @param action - Registered Sonos action name (case-insensitive).
+   * @param room - Optional Sonos room name; defaults to any discovered player if omitted or not found.
+   * @param values - Optional positional arguments passed to the Sonos action.
+   * @returns Normalized action result with HTTP-like status code and payload.
+   * @throws Structured error object with `code: 500` when no Sonos system is discovered or the action rejects.
+   */
+  async sonosAction<T = unknown>(action: string, room?: string | null, values?: unknown[]): Promise<SonosActionResult<T>> {
     const discovery = this.discovery;
 
     if (discovery.zones.length === 0) {
@@ -920,7 +976,7 @@ class AlexaHandler {
 
     logger.info('sonosAction: ', action, room, actionValues);
 
-    let player: any;
+    let player: SonosPlayer | undefined;
 
     if (room) {
       player = discovery.getPlayer(decodeURIComponent(room));
@@ -940,35 +996,53 @@ class AlexaHandler {
       const response = await this.api.handleAction(opt);
       let status: string | undefined;
 
-      if (!response || response.constructor.name === 'IncomingMessage') {
+      if (!response || (response as object).constructor?.name === 'IncomingMessage') {
         status = 'success';
       } else if (
         Array.isArray(response)
         && response.length > 0
-        && response[0].constructor.name === 'IncomingMessage'
+        && (response[0] as object | undefined)?.constructor?.name === 'IncomingMessage'
       ) {
         status = 'success';
       }
 
-      return { code: 200, status, response };
-    } catch (error: any) {
+      return { code: 200, status, response: response as T };
+    } catch (error: unknown) {
       logger.error(error);
+      const err = error instanceof Error ? error : undefined;
       throw {
         code: 500,
         status: 'error',
-        error: error && error.message ? error.message : error,
-        stack: error && error.stack ? error.stack : error,
+        error: err ? err.message : error,
+        stack: err ? err.stack : error,
       };
     }
   }
 
+  /**
+   * Executes a `musicSearch` Sonos action directly on the specified room.
+   *
+   * @param room - Target Sonos room name.
+   * @param service - Music service identifier (e.g. `'spotify'`, `'apple'`, `'library'`).
+   * @param type - Search media type (e.g. `'song'`, `'album'`, `'station'`).
+   * @param query - Search query string.
+   */
   doSearch(room: string, service: string, type: string, query: string): Promise<SonosActionResult> {
     const values = [service.toLowerCase(), type, query];
     return this.sonosAction('musicSearch', room, values);
   }
 
+  /**
+   * Dispatches a music playback request either as a Sonos preset or as a `musicSearch`
+   * action routed to the room's zone coordinator.
+   *
+   * @param room - Target Sonos room name.
+   * @param service - Music service identifier or `'presets'`.
+   * @param cmd - Search media type (`'song'`, `'album'`, `'station'`, `'playlist'`).
+   * @param name - Search query or preset name.
+   */
   musicHandler(room: string, service: string, cmd: string, name: string): Promise<SonosActionResult> {
-    const values: any[] = [];
+    const values: unknown[] = [];
 
     logger.info(`musicHandler name=${name}, cmd=${cmd}`);
 
@@ -982,12 +1056,21 @@ class AlexaHandler {
     return this.actOnCoordinator('musicSearch', room, values);
   }
 
+  /**
+   * Looks up the currently playing track in `room` and queues more music by the same artist
+   * (or starts a related station) via {@link musicHandler}.
+   *
+   * @param room - Target Sonos room name.
+   * @param service - Music service identifier.
+   * @param cmd - Search mode (`'song'` or `'station'`).
+   * @throws If the current track has no identifiable artist.
+   */
   async moreMusicHandler(room: string, service: string, cmd: string): Promise<SonosActionResult> {
     const services = settings.validServices || [];
 
     logger.info(`moreMusicHandler cmd=${cmd}`);
 
-    const res = await this.sonosAction('state', room);
+    const res = await this.sonosAction<SonosPlayerState>('state', room);
     const result = res.response;
     logger.info(`Currently playing ${result}`);
     if (result.currentTrack.artist !== undefined) {
@@ -1002,6 +1085,14 @@ class AlexaHandler {
     throw new Error('The current artist could not be identified.');
   }
 
+  /**
+   * Starts a Sonos playlist or favorite on the room's zone coordinator and resumes playback.
+   *
+   * @param handlerInput - ASK SDK handler input.
+   * @param room - Target Sonos room name.
+   * @param preset - Playlist or favorite name.
+   * @param skillName - Sonos action name (`'playlist'` or `'favorite'`).
+   */
   async playlistHandler(
     handlerInput: HandlerInput,
     room: string,
@@ -1011,7 +1102,7 @@ class AlexaHandler {
     const values = [preset];
 
     try {
-      const res = await this.actOnCoordinator(skillName, room, values);
+      const res = await this.actOnCoordinator<{ status?: string; error?: string }>(skillName, room, values);
       const result = res.response;
 
       if (result && result.status === 'error') {
@@ -1026,6 +1117,14 @@ class AlexaHandler {
     }
   }
 
+  /**
+   * Toggles a boolean Sonos playback mode (`repeat`, `shuffle`, or `crossfade`) on or off.
+   *
+   * @param responseBuilder - ASK SDK response builder.
+   * @param room - Target Sonos room name.
+   * @param toggle - Requested state (`'on'` or `'off'`).
+   * @param skillName - Mode/action name to invoke on Sonos.
+   */
   async toggleHandler(
     responseBuilder: ResponseBuilder,
     room: string,
@@ -1042,6 +1141,13 @@ class AlexaHandler {
     return this.speakAndFinish(responseBuilder, `${skillName} turned ${toggle}.`);
   }
 
+  /**
+   * Adjusts volume for a single room or for its entire group when the room name ends with `group`.
+   *
+   * @param handlerInput - ASK SDK handler input.
+   * @param room - Target Sonos room name (optionally suffixed with `' group'`).
+   * @param volume - Absolute percentage (`0`–`100`) or relative delta string (`'+5'`, `'-5'`).
+   */
   async volumeHandler(
     handlerInput: HandlerInput,
     room: string,
@@ -1066,24 +1172,52 @@ class AlexaHandler {
     }
   }
 
+  /**
+   * Persists a new default room and/or music service for the specified Echo device.
+   *
+   * @param echoId - Alexa device identifier.
+   * @param room - New default Sonos room name.
+   * @param service - New default music service identifier.
+   */
   async changeCurrent(echoId: string | undefined, room?: string, service?: string): Promise<RoomAndService> {
     return this.roomService.changeCurrent(echoId, room, service);
   }
 
+  /**
+   * Loads the effective room and music service for an Echo device, allowing an explicit
+   * spoken room slot to override the persisted default.
+   *
+   * @param echoId - Alexa device identifier.
+   * @param room - Optional room name spoken in the current intent.
+   */
   async loadRoomAndService(echoId: string | undefined, room?: string): Promise<RoomAndService> {
     return this.roomService.loadRoomAndService(echoId, room);
   }
 
-  async actOnCoordinator(action: string, room: string, values?: any[]): Promise<SonosActionResult> {
+  /**
+   * Resolves the zone coordinator for `room` via the `zones` action and executes `action` on it.
+   *
+   * @typeParam T - Expected response payload type.
+   * @param action - Registered Sonos action name.
+   * @param room - Member room name used to locate its zone coordinator.
+   * @param values - Optional positional arguments passed to the Sonos action.
+   */
+  async actOnCoordinator<T = unknown>(action: string, room: string, values?: unknown[]): Promise<SonosActionResult<T>> {
     logger.info('actOnCoordinator', room, action);
     logger.info('getting zones');
 
-    const res = await this.sonosAction('zones');
+    const res = await this.sonosAction<SonosZone[]>('zones');
     const coordinator = findCoordinatorForRoom(res.response, room);
 
-    return this.sonosAction(action, coordinator, values);
+    return this.sonosAction<T>(action, coordinator, values);
   }
 
+  /**
+   * Sanitizes speech output for SSML compatibility and returns an Alexa response that ends the session.
+   *
+   * @param responseBuilder - ASK SDK response builder.
+   * @param message - Text or SSML fragment to speak.
+   */
   speakAndFinish(responseBuilder: ResponseBuilder, message: string): AlexaResponse {
     return responseBuilder
       .speak(cleanSpeech(message))
@@ -1091,6 +1225,11 @@ class AlexaHandler {
       .getResponse();
   }
 
+  /**
+   * Builds a brief affirmative Alexa confirmation response and ends the session.
+   *
+   * @param responseBuilder - ASK SDK response builder.
+   */
   ok(responseBuilder: ResponseBuilder): AlexaResponse {
     let message: string;
     if (shortResponse) {
@@ -1104,6 +1243,13 @@ class AlexaHandler {
     return this.speakAndFinish(responseBuilder, message);
   }
 
+  /**
+   * Logs an error and builds a spoken Alexa error response (and optional error card) that ends the session.
+   *
+   * @param handlerInput - ASK SDK handler input.
+   * @param error - Error value or structured failure payload to report.
+   * @param data - Optional contextual key/value metadata logged or attached to error cards.
+   */
   error(handlerInput: HandlerInput, error: unknown, data?: Record<string, unknown>): AlexaResponse {
     const { responseBuilder } = handlerInput;
     const errorMessage = getErrorMessage(error);
@@ -1225,7 +1371,7 @@ const fuckMsgs = [
   sayAs('oh snap'),
 ];
 
-function getErrorMessage(error: any): string | undefined {
+function getErrorMessage(error: unknown): string | undefined {
   if (!error) {
     return;
   }
@@ -1235,10 +1381,11 @@ function getErrorMessage(error: any): string | undefined {
   let message: string | undefined;
   if (typeof error === 'string') {
     message = error;
-  } else if (error.message) {
+  } else if (error instanceof Error) {
     message = error.message;
-  } else if (error.error) {
-    message = error.error;
+  } else if (typeof error === 'object' && error !== null && 'error' in error) {
+    const inner = (error as { error: unknown }).error;
+    message = typeof inner === 'string' ? inner : undefined;
   }
 
   if (!message || message.startsWith('Got status 500 when invoking')) {
@@ -1272,7 +1419,7 @@ function getResolvedSlot(slot: Slot | undefined): string | undefined {
   return slot.value;
 }
 
-function findCoordinatorForRoom(responseJson: any[], room: string): string | undefined {
+function findCoordinatorForRoom(responseJson: SonosZone[], room: string): string | undefined {
   logger.info(`finding coordinator for room ${room}`);
 
   for (const zone of responseJson) {

@@ -7,7 +7,7 @@ import {
   VALID_MUSIC_SERVICES,
   VALID_MUSIC_TYPES,
 } from '../music-search-service.js';
-import type { MusicTrack, SonosApiLike } from '../../types/index.js';
+import type { MusicTrack, MusicTracksResult, SonosApiLike, SonosPlayer } from '../../types/index.js';
 
 function shuffleInPlace<T>(items: T[]): T[] {
   let len = items.length;
@@ -20,7 +20,13 @@ function shuffleInPlace<T>(items: T[]): T[] {
   return items;
 }
 
-function loadTracks(player: any, service: string, type: string, tracksJson: any, searchType: 0 | 1 | 2) {
+function loadTracks(
+  player: SonosPlayer,
+  service: string,
+  type: string,
+  tracksJson: unknown,
+  searchType: 0 | 1 | 2
+): MusicTracksResult {
   const tracks = getMusicService(service).tracks(type, tracksJson);
 
   if (service === 'library' && type === 'album') {
@@ -60,10 +66,10 @@ function loadTracks(player: any, service: string, type: string, tracksJson: any,
   return tracks;
 }
 
-async function musicSearch(player: any, values: any[]): Promise<any> {
+async function musicSearch(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   const service = String(values[0]).toLowerCase();
-  const type = values[1];
-  const term = values[2];
+  const type = String(values[1]);
+  const term = String(values[2]);
   const queueURI = 'x-rincon-queue:' + player.coordinator.uuid + '#0';
 
   if (!VALID_MUSIC_SERVICES.has(service)) {
@@ -122,7 +128,7 @@ async function musicSearch(player: any, values: any[]): Promise<any> {
     await player.coordinator.play();
 
     // XXX: don't await remaining tracks, it can take too long and time out Alexa skills
-    void tracks.queueTracks.slice(1).reduce((promise: Promise<any>, track: MusicTrack, index: number) => {
+    void tracks.queueTracks.slice(1).reduce((promise: Promise<unknown>, track: MusicTrack, index: number) => {
       info(`adding uri to queue: ${track.uri}`);
       return promise.then(() =>
         player.coordinator.addURIToQueue(track.uri, track.metadata, true, index + 2)
@@ -131,7 +137,7 @@ async function musicSearch(player: any, values: any[]): Promise<any> {
     return;
   }
 
-  const queue: any[] = await player.coordinator.getQueue(0, 1);
+  const queue = await player.coordinator.getQueue(0, 1);
   const empty = queue.length === 0;
   const nextTrackNo = empty ? 1 : player.coordinator.state.trackNo + 1;
 
@@ -149,6 +155,7 @@ async function musicSearch(player: any, values: any[]): Promise<any> {
   return player.coordinator.play();
 }
 
+/** Registers the `musicsearch` Sonos action to search a music service and immediately queue/play results. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('musicsearch', musicSearch);
   libraryDef.read();

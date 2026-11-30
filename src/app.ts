@@ -111,6 +111,9 @@ app.use((err: HttpError, req: Request, res: Response, next: NextFunction) => {
   res.render('error');
 });
 
+/**
+ * Releases shared background resources (such as the MySQL connection pool) during graceful shutdown.
+ */
 export async function shutdownResources(): Promise<void> {
   await roomServiceHelper.close();
 }

@@ -2,19 +2,21 @@ import { existsSync, mkdirSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import logger from './lib/logger.js';
 import dirname from './lib/helpers/dirname.js';
+import { validateSettings } from './lib/validate-settings.js';
 import type { Settings } from './types/index.js';
 
-function merge(target: Record<string, any>, source: Record<string, any>): void {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function merge(target: Record<string, unknown>, source: Record<string, unknown>): void {
   Object.keys(source).forEach((key) => {
-    if (
-      source[key] !== null
-      && typeof source[key] === 'object'
-      && Object.getPrototypeOf(source[key]) === Object.prototype
-      && target[key] !== undefined
-    ) {
-      merge(target[key], source[key]);
+    const srcVal = source[key];
+    const tgtVal = target[key];
+    if (isPlainObject(srcVal) && isPlainObject(tgtVal)) {
+      merge(tgtVal, srcVal);
     } else {
-      target[key] = source[key];
+      target[key] = srcVal;
     }
   });
 }
@@ -35,10 +37,14 @@ const settings: Settings = {
 const settingsJson = resolve(projectRoot, 'settings.json');
 logger.info(`trying to load ${settingsJson}`);
 try {
-  const userSettings = JSON.parse(readFileSync(settingsJson, 'utf8')) as Record<string, any>;
-  merge(settings, userSettings);
+  const userSettings = JSON.parse(readFileSync(settingsJson, 'utf8')) as Record<string, unknown>;
+  merge(settings as unknown as Record<string, unknown>, userSettings);
 } catch (err) {
   logger.warn(`error loading ${settingsJson}, will use default settings`, err);
+}
+
+for (const warning of validateSettings(settings)) {
+  logger.warn(`settings validation: ${warning}`);
 }
 
 if (!existsSync(settings.webroot + '/tts/')) {
@@ -48,11 +54,15 @@ if (!existsSync(settings.webroot + '/tts/')) {
 if (!existsSync(settings.cacheDir)) {
   try {
     mkdirSync(settings.cacheDir, { recursive: true });
-  } catch (err) {
+  } catch (_err) {
     logger.warn(
       `Could not create cache directory ${settings.cacheDir}, please create it manually for all features to work.`
     );
   }
 }
 
+/**
+ * Resolved runtime configuration merged from built-in defaults and `settings.json`.
+ * Ensures required `tts/` and cache directories exist on startup.
+ */
 export default settings;

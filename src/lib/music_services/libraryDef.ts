@@ -3,7 +3,13 @@ import { writeFile, readFile } from 'fs';
 import { join } from 'path';
 import settings from '../../settings.js';
 import logger from '../logger.js';
-import type { MusicServiceDef, MusicTrack } from '../../types/index.js';
+import type {
+  MusicServiceDef,
+  MusicTrack,
+  MusicTracksResult,
+  SonosBrowseResult,
+  SonosPlayer,
+} from '../../types/index.js';
 
 const libraryPath = join(settings.cacheDir, 'library.json');
 
@@ -36,12 +42,17 @@ let fuzzyTracks: Fuse<LibraryTrackItem> | null = null;
 let fuzzyAlbums: Fuse<LibraryTrackItem> | null = null;
 let isLoading = false;
 
+/** Extended `MusicServiceDef` for fuzzy-searching the local Sonos music library cache. */
 export interface LibraryServiceDef extends MusicServiceDef {
   token: string;
+  /** Returns `true` if the local music library has not been loaded into memory yet. */
   nolib: () => boolean;
+  /** Reads the cached `library.json` from disk and initializes Fuse search indexes. */
   read: () => void;
-  load: (player: any, load: boolean) => Promise<string>;
-  searchlib: (type: string, term: string) => any[];
+  /** Browses the Sonos library (when `load` is `true` or uncached) and rebuilds Fuse search indexes. */
+  load: (player: SonosPlayer | null, load: boolean) => Promise<string>;
+  /** Performs a fuzzy album or track search against the in-memory library index. */
+  searchlib: (type: string, term: string) => LibraryTrackItem[];
 }
 
 const libraryDef: LibraryServiceDef = {
@@ -90,7 +101,7 @@ function authenticateService(): Promise<void> {
   return Promise.resolve();
 }
 
-function setService(_player: any, _p_accountId: string, _p_accountSN: string | number, _p_country: string): void {}
+function setService(_player: SonosPlayer, _p_accountId: string, _p_accountSN: string | number, _p_country: string): void {}
 
 function getSearchTerm(type: string, _term: string, artist: string, album: string, track: string): string {
   let newTerm = artist;
@@ -114,24 +125,23 @@ function getMetadata(type: string, id: string, name: string): string {
           <desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">${token}</desc></item></DIDL-Lite>`;
 }
 
-function getURIandMetadata(_type: string, resList: any[]): { uri: string; metadata: string } {
-  return { uri: resList[0].uri, metadata: resList[0].metadata };
+function getURIandMetadata(_type: string, resList: unknown): { uri: string; metadata: string } {
+  const list = resList as LibraryTrackItem[];
+  return { uri: list[0].uri, metadata: list[0].metadata };
 }
 
-function loadTracks(
-  type: string,
-  tracksJson: any[]
-): { count: number; isArtist: boolean; queueTracks: Array<MusicTrack & { albumTrackNumber?: number }> } {
-  const tracks = {
+function loadTracks(type: string, tracksJson: unknown): MusicTracksResult {
+  const items = tracksJson as LibraryTrackItem[];
+  const tracks: MusicTracksResult = {
     count: 0,
     isArtist: false,
-    queueTracks: [] as Array<MusicTrack & { albumTrackNumber?: number }>,
+    queueTracks: [],
   };
 
-  if (tracksJson.length > 0) {
-    const albumName = tracksJson[0].albumName;
+  if (items.length > 0) {
+    const albumName = items[0].albumName;
 
-    tracks.queueTracks = tracksJson.reduce((tracksArray: Array<MusicTrack & { albumTrackNumber?: number }>, track: any) => {
+    tracks.queueTracks = items.reduce((tracksArray: MusicTrack[], track) => {
       if (tracks.count < randomQueueLimit) {
         let skip = false;
 
@@ -183,9 +193,12 @@ function isFinished(chunk: { startIndex: number; numberReturned: number; totalMa
   return chunk.startIndex + chunk.numberReturned >= chunk.totalMatches;
 }
 
-async function loadLibrary(player: any): Promise<MusicLibraryData | string | undefined> {
+async function loadLibrary(player: SonosPlayer | null): Promise<MusicLibraryData | string | undefined> {
   if (isLoading) {
     return 'Loading';
+  }
+  if (!player) {
+    return undefined;
   }
   logger.info('Loading Library');
   isLoading = true;
@@ -202,8 +215,8 @@ async function loadLibrary(player: any): Promise<MusicLibraryData | string | und
 
   const result = library.tracks;
 
-  const getChunk = (chunk: any): Promise<MusicLibraryData> => {
-    chunk.items.forEach((item: any) => {
+  const getChunk = (chunk: SonosBrowseResult): Promise<MusicLibraryData> => {
+    chunk.items.forEach((item) => {
       if (item.uri !== undefined && item.artist !== undefined && item.album !== undefined) {
         const metadataID = libraryDef.metastart.song + item.uri.substring(item.uri.indexOf(':') + 1);
         const metadata = getMetadata(
@@ -245,15 +258,20 @@ async function loadLibrary(player: any): Promise<MusicLibraryData | string | und
   };
 
   try {
-    const chunk = await Promise.resolve(result);
-    return await getChunk(chunk);
+    const initialChunk: SonosBrowseResult = {
+      items: [],
+      startIndex: 0,
+      numberReturned: 0,
+      totalMatches: 1,
+    };
+    return await getChunk(initialChunk);
   } catch (err) {
     logger.error('Error when recursively trying to load library using browse()', err);
     return undefined;
   }
 }
 
-async function loadLibrarySearch(player: any, load: boolean): Promise<string> {
+async function loadLibrarySearch(player: SonosPlayer | null, load: boolean): Promise<string> {
   if (load || musicLibrary == null) {
     const result = await loadLibrary(player);
     if (result && typeof result !== 'string') {
@@ -284,7 +302,7 @@ function shuffleArray<T>(items: T[]): T[] {
   return arr;
 }
 
-function searchLibrary(type: string, term: string): any[] {
+function searchLibrary(type: string, term: string): LibraryTrackItem[] {
   const decodedTerm = decodeURIComponent(term);
   if (type === 'album') {
     return fuzzyAlbums ? fuzzyAlbums.search(decodedTerm) : [];
@@ -292,8 +310,8 @@ function searchLibrary(type: string, term: string): any[] {
   return fuzzyTracks ? shuffleArray(fuzzyTracks.search(decodedTerm)).slice(0, randomQueueLimit) : [];
 }
 
-function isEmpty(_type: string, resList: any[]): boolean {
-  return resList.length === 0;
+function isEmpty(_type: string, resList: unknown): boolean {
+  return (resList as LibraryTrackItem[]).length === 0;
 }
 
 function handleLibrary(err: NodeJS.ErrnoException | null, data: Buffer): void {
@@ -303,7 +321,7 @@ function handleLibrary(err: NodeJS.ErrnoException | null, data: Buffer): void {
       musicLibrary = null;
     }
     if (musicLibrary != null) {
-      loadLibrarySearch(null, false);
+      void loadLibrarySearch(null, false);
     }
   }
 }

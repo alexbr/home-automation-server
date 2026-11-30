@@ -1,6 +1,6 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
-function playpause(player: any): any {
+function playpause(player: SonosPlayer): Promise<unknown> {
   if (player.coordinator.state.playbackState === 'PLAYING') {
     return player.coordinator.pause();
   }
@@ -8,14 +8,15 @@ function playpause(player: any): any {
   return player.coordinator.play();
 }
 
-function play(player: any): any {
+function play(player: SonosPlayer): Promise<unknown> {
   return player.coordinator.play();
 }
 
-function pause(player: any): any {
+function pause(player: SonosPlayer): Promise<unknown> {
   return player.coordinator.pause();
 }
 
+/** Registers the `playpause`, `play`, and `pause` Sonos transport control actions. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('playpause', playpause);
   api.registerAction('play', play);

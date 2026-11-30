@@ -35,12 +35,18 @@ function log(level: LogLevelName, ...args: unknown[]): void {
   objects.forEach((x) => console.log('  ' + inspect(x)));
 }
 
+/** Logs a message at `TRACE` level (controlled by `NODE_LOG_LEVEL`). */
 export const trace = (...args: unknown[]): void => log('TRACE', ...args);
+/** Logs a message at `DEBUG` level (controlled by `NODE_LOG_LEVEL`). */
 export const debug = (...args: unknown[]): void => log('DEBUG', ...args);
+/** Logs a message at `INFO` level (controlled by `NODE_LOG_LEVEL`, default). */
 export const info = (...args: unknown[]): void => log('INFO', ...args);
+/** Logs a message at `WARN` level. */
 export const warn = (...args: unknown[]): void => log('WARN', ...args);
+/** Logs a message or `Error` stack trace at `ERROR` level. */
 export const error = (...args: unknown[]): void => log('ERROR', ...args);
 
+/** Structured console logger supporting `TRACE`, `DEBUG`, `INFO`, `WARN`, and `ERROR` levels. */
 const logger = {
   trace,
   debug,

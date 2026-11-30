@@ -65,6 +65,11 @@ const actionRegistrars: Array<(api: SonosApiLike) => void> = [
   zones,
 ];
 
+/**
+ * Registers all built-in Sonos API action handlers onto the given API instance.
+ *
+ * @param api - Sonos API dispatcher implementing `registerAction`.
+ */
 export function registerAllActions(api: SonosApiLike): void {
   for (const register of actionRegistrars) {
     register(api);

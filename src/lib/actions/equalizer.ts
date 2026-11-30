@@ -1,25 +1,26 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
-function nightMode(player: any, values: any[]): any {
+function nightMode(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   const enable = values[0] === 'on';
   return player.nightMode(enable);
 }
 
-function speechEnhancement(player: any, values: any[]): any {
+function speechEnhancement(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   const enable = values[0] === 'on';
   return player.speechEnhancement(enable);
 }
 
-function bass(player: any, values: any[]): any {
-  const level = parseInt(values[0], 10);
+function bass(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  const level = parseInt(String(values[0]), 10);
   return player.setBass(level);
 }
 
-function treble(player: any, values: any[]): any {
-  const level = parseInt(values[0], 10);
+function treble(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  const level = parseInt(String(values[0]), 10);
   return player.setTreble(level);
 }
 
+/** Registers the `nightmode`, `speechenhancement`, `bass`, and `treble` Sonos EQ actions. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('nightmode', nightMode);
   api.registerAction('speechenhancement', speechEnhancement);

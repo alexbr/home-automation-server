@@ -6,11 +6,17 @@ import SonosAPI from '../lib/sonos-api.js';
 import { checkAuth } from '../lib/basic-auth.js';
 import type { SonosDiscovery } from '../types/index.js';
 
+/**
+ * Express router wrapper exposing the `/sonos` HTTP control API and documentation dashboard.
+ */
 class Sonos {
   router: Router = Router();
   discovery: SonosDiscovery;
   api: SonosAPI;
 
+  /**
+   * Creates a `Sonos` route handler bound to the given discovery system and optional shared `SonosAPI`.
+   */
   constructor(discovery: SonosDiscovery, api?: SonosAPI) {
     this.discovery = discovery;
     this.api = api ?? new SonosAPI(settings);
@@ -29,10 +35,12 @@ class Sonos {
     });
   }
 
+  /** Returns the configured Express `Router` for mounting at `/sonos`. */
   getRouter(): Router {
     return this.router;
   }
 
+  /** Serializes `body` as UTF-8 JSON and writes it with the given HTTP status code. */
   sendResponse(res: Response, code: number, body: unknown): void {
     const jsonResponse = JSON.stringify(body);
     res.statusCode = code;
@@ -42,6 +50,7 @@ class Sonos {
     res.end();
   }
 
+  /** Parses `/:room/:action/:values*` or `/:action/:values*` paths and dispatches them through `SonosAPI`. */
   requestHandler(req: Request, res: Response): void {
     if (req.url === '/favicon.ico') {
       res.end();
@@ -71,25 +80,27 @@ class Sonos {
 
     this.api
       .handleAction({ action, values, player })
-      .then((response) => {
-        if (!response || response.constructor.name === 'IncomingMessage') {
-          response = { status: 'success' };
+      .then((response: unknown) => {
+        let output: unknown = response;
+        if (!response || (response as object).constructor?.name === 'IncomingMessage') {
+          output = { status: 'success' };
         } else if (
           Array.isArray(response)
           && response.length > 0
-          && response[0].constructor.name === 'IncomingMessage'
+          && (response[0] as object | undefined)?.constructor?.name === 'IncomingMessage'
         ) {
-          response = { status: 'success' };
+          output = { status: 'success' };
         }
 
-        this.sendResponse(res, 200, response);
+        this.sendResponse(res, 200, output);
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         logger.error(error);
+        const err = error instanceof Error ? error : undefined;
         this.sendResponse(res, 500, {
           status: 'error',
-          error: error && error.message ? error.message : error,
-          stack: error && error.stack ? error.stack : undefined,
+          error: err ? err.message : error,
+          stack: err ? err.stack : undefined,
         });
       });
   }

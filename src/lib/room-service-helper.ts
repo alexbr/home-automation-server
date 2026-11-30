@@ -13,6 +13,7 @@ const defaultMusicService =
     ? settings.defaultMusicService
     : 'presets';
 
+/** Resolved Sonos room and music service pair for an Alexa device. */
 export interface RoomAndService {
   room: string | undefined;
   service: string | undefined;
@@ -27,9 +28,16 @@ interface RoomServiceRow extends RowDataPacket {
   service: string;
 }
 
+/**
+ * Persists and resolves per-Echo-device default Sonos room and music service settings in MySQL.
+ * Falls back to configured defaults in `settings.json` when no MySQL pool is configured.
+ */
 class RoomServiceHelper {
   mysqlPool: Pool | undefined;
 
+  /**
+   * Creates a `RoomServiceHelper`, optionally accepting an injected `mysql2/promise` pool for testing.
+   */
   constructor(pool?: Pool) {
     if (pool) {
       this.mysqlPool = pool;
@@ -51,6 +59,7 @@ class RoomServiceHelper {
     }
   }
 
+  /** Closes the underlying MySQL connection pool, if active. */
   async close(): Promise<void> {
     if (this.mysqlPool) {
       await this.mysqlPool.end();
@@ -58,6 +67,9 @@ class RoomServiceHelper {
     }
   }
 
+  /**
+   * Inserts or updates the saved Sonos room and/or music service for an Echo device.
+   */
   async changeCurrent(
     deviceId: string | undefined,
     room?: string,
@@ -117,6 +129,10 @@ class RoomServiceHelper {
     }
   }
 
+  /**
+   * Resolves the target Sonos room and music service for a voice request, validating explicit
+   * room overrides against `settings.validRooms` and loading saved defaults from MySQL when omitted.
+   */
   async loadRoomAndService(
     deviceId: string | undefined,
     room?: string

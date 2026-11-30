@@ -1,4 +1,21 @@
-import type { MusicServiceDef, MusicTrack } from '../../types/index.js';
+import type { MusicServiceDef, MusicTrack, MusicTracksResult, SonosPlayer } from '../../types/index.js';
+
+interface AppleResultItem {
+  collectionId?: string | number;
+  collectionName?: string;
+  artistId?: string | number;
+  artistName?: string;
+  id?: string | number;
+  name?: string;
+  trackId?: string | number;
+  trackName?: string;
+  isStreamable?: boolean;
+}
+
+interface AppleSearchResponse {
+  resultCount: number;
+  results: AppleResultItem[];
+}
 
 let sid = '';
 let serviceType = '';
@@ -64,7 +81,7 @@ function getServiceToken(): string {
   return `SA_RINCON${serviceType}_X_#Svc${serviceType}-0-Token`;
 }
 
-function setService(player: any, p_accountId: string, p_accountSN: string | number, p_country: string): void {
+function setService(player: SonosPlayer, p_accountId: string, p_accountSN: string | number, p_country: string): void {
   sid = player.system.getServiceId('Apple Music');
   serviceType = player.system.getServiceType('Apple Music');
   accountId = p_accountId;
@@ -105,19 +122,21 @@ function getMetadata(type: string, id: string, name: string, title: string): str
           <desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">${token}</desc></item></DIDL-Lite>`;
 }
 
-function getURIandMetadata(type: string, resList: any): { uri: string; metadata: string } {
-  let Id = '';
-  let Title = '';
+function getURIandMetadata(type: string, resList: unknown): { uri: string; metadata: string } {
+  const data = resList as AppleSearchResponse;
+  const first = data.results[0];
+  let Id: string;
+  let Title: string;
 
   if (type === 'album') {
-    Id = resList.results[0].collectionId;
-    Title = resList.results[0].collectionName;
+    Id = String(first.collectionId ?? '');
+    Title = first.collectionName ?? '';
   } else if (type === 'station') {
-    Id = resList.results[0].artistId;
-    Title = resList.results[0].artistName;
+    Id = String(first.artistId ?? '');
+    Title = first.artistName ?? '';
   } else {
-    Id = resList.results[0].id;
-    Title = resList.results[0].name;
+    Id = String(first.id ?? '');
+    Title = first.name ?? '';
   }
   const Name = Title.toLowerCase().replace(' radio', '').replace('radio ', '').replace("'", '&apos;');
   const MetadataID = appleDef.metastart[type] + encodeURIComponent(Id);
@@ -128,16 +147,17 @@ function getURIandMetadata(type: string, resList: any): { uri: string; metadata:
   };
 }
 
-function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: boolean; queueTracks: MusicTrack[] } {
-  const tracks = {
+function loadTracks(_type: string, tracksJson: unknown): MusicTracksResult {
+  const data = tracksJson as AppleSearchResponse;
+  const tracks: MusicTracksResult = {
     count: 0,
     isArtist: false,
-    queueTracks: [] as MusicTrack[],
+    queueTracks: [],
   };
 
-  if (tracksJson.resultCount > 0) {
-    tracks.queueTracks = tracksJson.results.reduce((tracksArray: MusicTrack[], track: any) => {
-      if (track.isStreamable) {
+  if (data.resultCount > 0) {
+    tracks.queueTracks = data.results.reduce((tracksArray: MusicTrack[], track) => {
+      if (track.isStreamable && track.trackName && track.trackId !== undefined) {
         let skip = false;
 
         for (let j = 0; j < tracksArray.length && !skip; j++) {
@@ -145,13 +165,14 @@ function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: 
         }
 
         if (!skip) {
-          const metadataID = appleDef.metastart.song + encodeURIComponent(track.trackId);
-          const metadata = getMetadata('song', metadataID, track.trackId, track.trackName);
-          const uri = getURI('song', encodeURIComponent(track.trackId));
+          const trackId = String(track.trackId);
+          const metadataID = appleDef.metastart.song + encodeURIComponent(trackId);
+          const metadata = getMetadata('song', metadataID, trackId, track.trackName);
+          const uri = getURI('song', encodeURIComponent(trackId));
 
           tracksArray.push({
             trackName: track.trackName,
-            artistName: track.artistName,
+            artistName: track.artistName ?? '',
             uri,
             metadata,
           });
@@ -165,8 +186,9 @@ function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: 
   return tracks;
 }
 
-function isEmpty(_type: string, resList: any): boolean {
-  return resList.resultCount === 0;
+function isEmpty(_type: string, resList: unknown): boolean {
+  return (resList as AppleSearchResponse).resultCount === 0;
 }
 
+/** Apple Music / iTunes search service definition for Sonos music search. */
 export default appleDef;

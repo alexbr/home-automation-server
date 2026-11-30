@@ -1,22 +1,22 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
-function mute(player: any): any {
+function mute(player: SonosPlayer): Promise<unknown> {
   return player.mute();
 }
 
-function groupMute(player: any): any {
+function groupMute(player: SonosPlayer): Promise<unknown> {
   return player.coordinator.muteGroup();
 }
 
-function unmute(player: any): any {
+function unmute(player: SonosPlayer): Promise<unknown> {
   return player.unMute();
 }
 
-function groupUnmute(player: any): any {
+function groupUnmute(player: SonosPlayer): Promise<unknown> {
   return player.coordinator.unMuteGroup();
 }
 
-function toggleMute(player: any): any {
+function toggleMute(player: SonosPlayer): Promise<unknown> {
   if (player.state.mute) {
     return player.unMute();
   }
@@ -24,6 +24,7 @@ function toggleMute(player: any): any {
   return player.mute();
 }
 
+/** Registers the `mute`, `unmute`, `togglemute`, `groupmute`, `groupunmute`, `mutegroup`, and `unmutegroup` Sonos actions. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('mute', mute);
   api.registerAction('unmute', unmute);

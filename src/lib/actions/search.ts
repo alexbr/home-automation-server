@@ -6,9 +6,9 @@ import {
   VALID_MUSIC_SERVICES,
   VALID_MUSIC_TYPES,
 } from '../music-search-service.js';
-import type { SonosApiLike } from '../../types/index.js';
+import type { MusicTracksResult, SonosApiLike, SonosPlayer } from '../../types/index.js';
 
-function loadTracks(service: string, type: string, tracksJson: any, searchType: 0 | 1 | 2) {
+function loadTracks(service: string, type: string, tracksJson: unknown, searchType: 0 | 1 | 2): MusicTracksResult {
   const tracks = getMusicService(service).tracks(type, tracksJson);
 
   if (service === 'library' && type === 'album') {
@@ -20,10 +20,10 @@ function loadTracks(service: string, type: string, tracksJson: any, searchType: 
   return tracks;
 }
 
-async function search(player: any, values: any[]): Promise<any> {
+async function search(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   const service = String(values[0]).toLowerCase();
-  const type = values[1];
-  const term = values[2];
+  const type = String(values[1]);
+  const term = String(values[2]);
 
   if (!VALID_MUSIC_SERVICES.has(service)) {
     throw new Error('Invalid music service');
@@ -57,6 +57,7 @@ async function search(player: any, values: any[]): Promise<any> {
   return loadTracks(service, type, resList, searchType);
 }
 
+/** Registers the `search` Sonos action to query a music service and return matching tracks without queuing them. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('search', search);
   libraryDef.read();

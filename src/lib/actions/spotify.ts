@@ -1,4 +1,4 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
 function getSpotifyMetadata(uri: string, serviceType: string): string {
   return `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
@@ -7,9 +7,9 @@ function getSpotifyMetadata(uri: string, serviceType: string): string {
         <desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON${serviceType}_X_#Svc${serviceType}-0-Token</desc></item></DIDL-Lite>`;
 }
 
-function spotify(player: any, values: any[]): any {
-  const action = values[0];
-  const spotifyUri: string = values[1];
+function spotify(player: SonosPlayer, values: unknown[]): Promise<unknown> | undefined {
+  const action = String(values[0]);
+  const spotifyUri = String(values[1]);
   const encodedSpotifyUri = encodeURIComponent(spotifyUri);
   const sid = player.system.getServiceId('Spotify');
 
@@ -27,7 +27,7 @@ function spotify(player: any, values: any[]): any {
   }
   if (action === 'now') {
     const nextTrackNo = player.coordinator.state.trackNo + 1;
-    let promise: Promise<any> = Promise.resolve();
+    let promise: Promise<unknown> = Promise.resolve();
     if (player.coordinator.avTransportUri.startsWith('x-rincon-queue') === false) {
       promise = promise.then(() => player.coordinator.setAVTransport(`x-rincon-queue:${player.coordinator.uuid}#0`));
     }
@@ -35,7 +35,7 @@ function spotify(player: any, values: any[]): any {
     return promise.then(() => {
       return player.coordinator
         .addURIToQueue(uri, metadata, true, nextTrackNo)
-        .then((addToQueueStatus: any) => player.coordinator.trackSeek(addToQueueStatus.firsttracknumberenqueued))
+        .then((addToQueueStatus) => player.coordinator.trackSeek(addToQueueStatus.firsttracknumberenqueued))
         .then(() => player.coordinator.play());
     });
   }
@@ -43,8 +43,10 @@ function spotify(player: any, values: any[]): any {
     const nextTrackNo = player.coordinator.state.trackNo + 1;
     return player.coordinator.addURIToQueue(uri, metadata, true, nextTrackNo);
   }
+  return undefined;
 }
 
+/** Registers the `spotify` Sonos action to play, queue, or play-next a Spotify URI directly. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('spotify', spotify);
 }

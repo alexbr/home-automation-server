@@ -1,6 +1,6 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer, SonosQueueItem } from '../../types/index.js';
 
-function simplify(items: any[]) {
+function simplify(items: SonosQueueItem[]): SonosQueueItem[] {
   return items.map((item) => ({
     title: item.title,
     artist: item.artist,
@@ -9,17 +9,17 @@ function simplify(items: any[]) {
   }));
 }
 
-function queue(player: any, values: any[]): any {
+function queue(player: SonosPlayer, values: unknown[]): Promise<SonosQueueItem[]> {
   const detailed = values[values.length - 1] === 'detailed';
   let limit: number | undefined;
   let offset: number | undefined;
 
-  if (/\d+/.test(values[0])) {
-    limit = parseInt(values[0], 10);
+  if (/\d+/.test(String(values[0] ?? ''))) {
+    limit = parseInt(String(values[0]), 10);
   }
 
-  if (/\d+/.test(values[1])) {
-    offset = parseInt(values[1], 10);
+  if (/\d+/.test(String(values[1] ?? ''))) {
+    offset = parseInt(String(values[1]), 10);
   }
 
   const promise = player.coordinator.getQueue(limit, offset);
@@ -31,6 +31,7 @@ function queue(player: any, values: any[]): any {
   return promise.then(simplify);
 }
 
+/** Registers the `queue` Sonos action to retrieve items in a player's current queue. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('queue', queue);
 }

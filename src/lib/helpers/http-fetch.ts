@@ -1,6 +1,10 @@
+/** Error thrown when an upstream HTTP response returns a non-2xx status code. */
 export class HttpError extends Error {
+  /** HTTP status code returned by the remote server. */
   statusCode: number;
+  /** Target URL requested. */
   url: string;
+  /** Raw response body text, if readable. */
   body: string;
 
   constructor(statusCode: number, url: string, body: string) {
@@ -12,10 +16,15 @@ export class HttpError extends Error {
   }
 }
 
+/** Options accepted by `fetchJson` and `fetchText`. */
 export interface FetchOptions {
+  /** HTTP method (default: `'GET'`). */
   method?: string;
+  /** Optional HTTP request headers. */
   headers?: Record<string, string> | null;
+  /** Optional request body payload. */
   body?: string | URLSearchParams;
+  /** Request timeout in milliseconds (default: `10000`). */
   timeoutMs?: number;
 }
 
@@ -42,11 +51,13 @@ async function doFetch(url: string, options: FetchOptions = {}): Promise<Respons
   return response;
 }
 
-export async function fetchJson<T = any>(url: string, options?: FetchOptions): Promise<T> {
+/** Performs a `fetch` request and parses the JSON response body; throws `HttpError` on non-2xx responses. */
+export async function fetchJson<T = unknown>(url: string, options?: FetchOptions): Promise<T> {
   const response = await doFetch(url, options);
   return (await response.json()) as T;
 }
 
+/** Performs a `fetch` request and returns the UTF-8 response text; throws `HttpError` on non-2xx responses. */
 export async function fetchText(url: string, options?: FetchOptions): Promise<string> {
   const response = await doFetch(url, options);
   return response.text();

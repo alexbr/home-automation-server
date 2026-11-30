@@ -1,12 +1,12 @@
 import presets from '../presets-loader.js';
 import logger from '../logger.js';
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer, SonosPreset } from '../../types/index.js';
 
-function presetsAction(player: any, values: any[]): Promise<any> {
-  const value = decodeURIComponent(values[0]);
-  let preset: any;
+function presetsAction(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  const value = decodeURIComponent(String(values[0]));
+  let preset: SonosPreset | undefined;
   if (value.startsWith('{')) {
-    preset = JSON.parse(value);
+    preset = JSON.parse(value) as SonosPreset;
   } else {
     preset = presets[value];
   }
@@ -21,6 +21,7 @@ function presetsAction(player: any, values: any[]): Promise<any> {
   return Promise.resolve(simplePresets);
 }
 
+/** Registers the `preset` Sonos action to apply a named preset from `presets-loader`. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('preset', presetsAction);
 }

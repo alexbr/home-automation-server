@@ -1,4 +1,15 @@
-import type { MusicServiceDef, MusicTrack } from '../../types/index.js';
+import type { MusicServiceDef, MusicTrack, MusicTracksResult, SonosPlayer } from '../../types/index.js';
+
+interface DeezerResultItem {
+  id: string | number;
+  title: string;
+  album: { id: string | number; title: string };
+  artist: { id: string | number; name: string };
+}
+
+interface DeezerSearchResponse {
+  data: DeezerResultItem[];
+}
 
 let sid = '';
 let serviceType = '';
@@ -6,8 +17,10 @@ let accountId = '';
 let accountSN: string | number = '';
 let country = '';
 
+/** Extended `MusicServiceDef` for Deezer supporting standard MP3 and HiFi FLAC (`elite`) modes. */
 export interface DeezerServiceDef extends MusicServiceDef {
   song?: string;
+  /** Switches track metadata prefix between standard and FLAC streaming modes. */
   init: (flacOn: boolean) => DeezerServiceDef;
 }
 
@@ -73,7 +86,7 @@ function getServiceToken(): string {
   return `SA_RINCON${serviceType}_${accountId}`;
 }
 
-function setService(player: any, p_accountId: string, p_accountSN: string | number, p_country: string): void {
+function setService(player: SonosPlayer, p_accountId: string, p_accountSN: string | number, p_country: string): void {
   sid = player.system.getServiceId('Deezer');
   serviceType = player.system.getServiceType('Deezer');
   accountId = p_accountId;
@@ -112,9 +125,10 @@ function getMetadata(type: string, id: string, name: string, title: string): str
           <desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">${token}</desc></item></DIDL-Lite>`;
 }
 
-function getURIandMetadata(type: string, resList: any): { uri: string; metadata: string } {
-  const Id = type === 'album' ? resList.data[0].album.id : resList.data[0].artist.id;
-  const Title = type === 'album' ? resList.data[0].album.title : resList.data[0].artist.name + ' Radio';
+function getURIandMetadata(type: string, resList: unknown): { uri: string; metadata: string } {
+  const data = resList as DeezerSearchResponse;
+  const Id = String(type === 'album' ? data.data[0].album.id : data.data[0].artist.id);
+  const Title = type === 'album' ? data.data[0].album.title : data.data[0].artist.name + ' Radio';
   const MetadataID = deezerDef.metastart[type] + encodeURIComponent(Id);
 
   return {
@@ -123,15 +137,16 @@ function getURIandMetadata(type: string, resList: any): { uri: string; metadata:
   };
 }
 
-function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: boolean; queueTracks: MusicTrack[] } {
-  const tracks = {
+function loadTracks(_type: string, tracksJson: unknown): MusicTracksResult {
+  const data = tracksJson as DeezerSearchResponse;
+  const tracks: MusicTracksResult = {
     count: 0,
     isArtist: false,
-    queueTracks: [] as MusicTrack[],
+    queueTracks: [],
   };
 
-  if (tracksJson.data.length > 0) {
-    tracks.queueTracks = tracksJson.data.reduce((tracksArray: MusicTrack[], track: any) => {
+  if (data.data.length > 0) {
+    tracks.queueTracks = data.data.reduce((tracksArray: MusicTrack[], track) => {
       let skip = false;
 
       for (let j = 0; j < tracksArray.length && !skip; j++) {
@@ -139,9 +154,10 @@ function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: 
       }
 
       if (!skip) {
-        const metadataID = deezerDef.metastart.song + encodeURIComponent(track.id);
+        const trackId = String(track.id);
+        const metadataID = deezerDef.metastart.song + encodeURIComponent(trackId);
         const metadata = getMetadata('song', metadataID, track.title.toLowerCase(), track.title);
-        const uri = getURI('song', encodeURIComponent(track.id));
+        const uri = getURI('song', encodeURIComponent(trackId));
 
         tracksArray.push({
           trackName: track.title,
@@ -158,8 +174,8 @@ function loadTracks(_type: string, tracksJson: any): { count: number; isArtist: 
   return tracks;
 }
 
-function isEmpty(_type: string, resList: any): boolean {
-  return resList.data.length === 0;
+function isEmpty(_type: string, resList: unknown): boolean {
+  return (resList as DeezerSearchResponse).data.length === 0;
 }
 
 export default deezerDef;

@@ -4,6 +4,7 @@ import { Client } from 'tplink-smarthome-api';
 import { info as _info, warn, error as _error } from '../lib/logger.js';
 import settings from '../settings.js';
 import { checkAuth } from '../lib/basic-auth.js';
+import type { TplinkPlug } from '../types/index.js';
 
 const router = Router();
 const client = new Client({ debug: true });
@@ -11,19 +12,19 @@ const client = new Client({ debug: true });
 interface PlugData {
   name: string;
   host: string;
-  info?: any;
+  info?: unknown;
   state?: boolean;
 }
 
 // Find plugs
-const plugs: Record<string, any> = {};
+const plugs: Record<string, TplinkPlug> = {};
 client
   .startDiscovery()
-  .on('plug-new', (plug: any) => {
+  .on('plug-new', (plug: TplinkPlug) => {
     _info(`found plug ${plug.name} at ${plug.host}`);
     plugs[plug.name] = plug;
   })
-  .on('plug-offline', (plug: any) => {
+  .on('plug-offline', (plug: TplinkPlug) => {
     warn('plug offline', plug);
     delete plugs[plug.name];
   });
@@ -104,7 +105,7 @@ async function getAllPlugsData(): Promise<Record<string, PlugData>> {
   return plugsData;
 }
 
-async function getPlugData(plug: any): Promise<PlugData> {
+async function getPlugData(plug: TplinkPlug): Promise<PlugData> {
   const promises: Promise<void>[] = [];
   const plugData: PlugData = {
     name: plug.name,
@@ -114,7 +115,7 @@ async function getPlugData(plug: any): Promise<PlugData> {
   warn('getting plug data', plug.name, plug.host);
 
   promises.push(
-    plug.getInfo({ timeout: 3000 }).then((info: any) => {
+    plug.getInfo({ timeout: 3000 }).then((info: unknown) => {
       _info('got plug data', plug.name);
       plugData.info = info;
     })
@@ -145,4 +146,5 @@ function sendError(res: Response, msg: string): Response {
   return res;
 }
 
+/** Express router managing TP-Link HS100 smart plug discovery, status queries, and power control (`/hs100`). */
 export default router;

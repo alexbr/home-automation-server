@@ -1,4 +1,4 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
 function getMetadata(id: string, parentUri: string, type: string, title: string): string {
   return `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
@@ -43,9 +43,9 @@ const PARENTS: Record<string, string> = {
   album: '10052064catalog%2fartists%2f',
 };
 
-function amazonMusic(player: any, values: any[]): any {
-  const action = values[0];
-  const track: string = values[1];
+function amazonMusic(player: SonosPlayer, values: unknown[]): Promise<unknown> | undefined {
+  const action = String(values[0]);
+  const track = String(values[1]);
   const [type, trackID] = track.split(':');
 
   const metadataID = METADATA_URI_STARTERS[type] + encodeURIComponent(trackID) + METADATA_URI_ENDINGS[type];
@@ -57,7 +57,7 @@ function amazonMusic(player: any, values: any[]): any {
   }
   if (action === 'now') {
     const nextTrackNo = player.coordinator.state.trackNo + 1;
-    let promise: Promise<any> = Promise.resolve();
+    let promise: Promise<unknown> = Promise.resolve();
     if (player.coordinator.avTransportUri.startsWith('x-rincon-queue') === false) {
       promise = promise.then(() => player.coordinator.setAVTransport(`x-rincon-queue:${player.coordinator.uuid}#0`));
     }
@@ -66,8 +66,9 @@ function amazonMusic(player: any, values: any[]): any {
       .then(() => player.coordinator.addURIToQueue(uri, metadata, true, nextTrackNo))
       .then(() => {
         if (nextTrackNo !== 1) {
-          player.coordinator.nextTrack();
+          return player.coordinator.nextTrack();
         }
+        return undefined;
       })
       .then(() => player.coordinator.play());
   }
@@ -75,8 +76,10 @@ function amazonMusic(player: any, values: any[]): any {
     const nextTrackNo = player.coordinator.state.trackNo + 1;
     return player.coordinator.addURIToQueue(uri, metadata, true, nextTrackNo);
   }
+  return undefined;
 }
 
+/** Registers the `amazonmusic` Sonos action for queuing or playing Amazon Music tracks and albums. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('amazonmusic', amazonMusic);
 }

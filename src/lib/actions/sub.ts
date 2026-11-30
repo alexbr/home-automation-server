@@ -1,12 +1,12 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
-function sub(player: any, values: any[]): Promise<any> {
+function sub(player: SonosPlayer, values: unknown[]): Promise<unknown> {
   if (!player.hasSub) {
     return Promise.reject(new Error('This zone doesn\'t have a SUB connected'));
   }
 
-  const action = values[0];
-  const value = values[1];
+  const action = String(values[0]);
+  const value = String(values[1] ?? '');
 
   switch (action) {
     case 'on':
@@ -26,6 +26,7 @@ function sub(player: any, values: any[]): Promise<any> {
   });
 }
 
+/** Registers the `sub` Sonos action to control subwoofer state and gain settings. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('sub', sub);
 }

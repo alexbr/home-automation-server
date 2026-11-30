@@ -5,11 +5,13 @@ import appleDef from './music_services/appleDef.js';
 import spotifyDef from './music_services/spotifyDef.js';
 import deezerDef from './music_services/deezerDef.js';
 import libraryDef from './music_services/libraryDef.js';
-import type { MusicServiceDef } from '../types/index.js';
+import type { MusicServiceDef, SonosPlayer } from '../types/index.js';
 
 const eliteDef = deezerDef.init(true);
 
+/** Supported music service identifiers accepted by search actions. */
 export const VALID_MUSIC_SERVICES = new Set(['apple', 'spotify', 'deezer', 'elite', 'library']);
+/** Supported media search types accepted by search actions. */
 export const VALID_MUSIC_TYPES = new Set(['album', 'song', 'station', 'load', 'playlist']);
 
 const SERVICE_NAMES: Record<string, string> = {
@@ -22,23 +24,27 @@ const SERVICE_NAMES: Record<string, string> = {
 
 let cachedCountry = 'US';
 
+/** Sonos music service account identifiers parsed from `/status/accounts`. */
 export interface MusicAccountInfo {
   accountId: string;
   accountSN: string | number;
 }
 
+/** Normalized query string and inferred search granularity returned by `parseSearchTerm`. */
 export interface ParsedSearchTerm {
   newTerm: string;
-  /** 0 = unspecified, 1 = track specified, 2 = artist specified */
+  /** `0` = unspecified, `1` = track specified, `2` = artist specified. */
   searchType: 0 | 1 | 2;
 }
 
+/** Raw result envelope returned by `executeMusicSearch`. */
 export interface MusicSearchExecutionResult {
-  resList: any;
+  resList: unknown;
   searchType: 0 | 1 | 2;
   country: string;
 }
 
+/** Resolves the `MusicServiceDef` adapter for the given service identifier. */
 export function getMusicService(service: string): MusicServiceDef {
   if (service === 'apple') {
     return appleDef;
@@ -55,7 +61,27 @@ export function getMusicService(service: string): MusicServiceDef {
   return libraryDef;
 }
 
-export async function getMusicAccountInfo(player: any, service: string): Promise<MusicAccountInfo> {
+function getServiceAccountSN(service: string): string | number {
+  if (service === 'spotify' && settings.spotify?.accountSN !== undefined) {
+    return settings.spotify.accountSN;
+  }
+  if (service === 'apple' && settings.apple?.accountSN !== undefined) {
+    return settings.apple.accountSN;
+  }
+  if (service === 'deezer' && settings.deezer?.accountSN !== undefined) {
+    return settings.deezer.accountSN;
+  }
+  if (service === 'elite' && settings.elite?.accountSN !== undefined) {
+    return settings.elite.accountSN;
+  }
+  return 3;
+}
+
+/**
+ * Queries the Sonos player's `/status/accounts` endpoint to extract the music service's
+ * account ID and serial number, falling back to `settings[service].accountSN` when unavailable.
+ */
+export async function getMusicAccountInfo(player: SonosPlayer, service: string): Promise<MusicAccountInfo> {
   if (service === 'library') {
     return { accountId: '', accountSN: '' };
   }
@@ -74,10 +100,13 @@ export async function getMusicAccountInfo(player: any, service: string): Promise
   }
 
   warn('could not get accountSN, trying to get from settings');
-  const accountSN = settings[service] ? settings[service].accountSN : 3;
-  return { accountId: '', accountSN };
+  return { accountId: '', accountSN: getServiceAccountSN(service) };
 }
 
+/**
+ * Parses a raw search term (optionally containing `artist:`, `album:`, and `track:` qualifiers)
+ * into a service-specific query string and search type flag.
+ */
 export function parseSearchTerm(
   service: string,
   type: string,
@@ -85,7 +114,7 @@ export function parseSearchTerm(
   serviceDef: MusicServiceDef
 ): ParsedSearchTerm {
   const decodedTerm = decodeURIComponent(term);
-  let newTerm = '';
+  let newTerm: string;
   let trackPos = -1;
   let artistPos = -1;
 
@@ -148,10 +177,14 @@ export function parseSearchTerm(
   return { newTerm, searchType };
 }
 
+/**
+ * Authenticates with the music service and fetches JSON from `url`.
+ * On HTTP `401`, invalidates cached credentials via `clearToken()`, re-authenticates, and retries once.
+ */
 export async function fetchWithAuthRetry(
   url: string,
   serviceDef: Pick<MusicServiceDef, 'authenticate' | 'headers' | 'clearToken'>
-): Promise<any> {
+): Promise<unknown> {
   await serviceDef.authenticate();
   try {
     return await fetchJson(url, { headers: serviceDef.headers() });
@@ -166,6 +199,10 @@ export async function fetchWithAuthRetry(
   }
 }
 
+/**
+ * Executes a search query against the requested music service (or local library index)
+ * and returns the raw response payload alongside inferred search metadata.
+ */
 export async function executeMusicSearch(
   service: string,
   type: string,

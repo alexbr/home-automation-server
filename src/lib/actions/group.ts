@@ -1,8 +1,8 @@
 import logger from '../logger.js';
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosCoordinator, SonosPlayer } from '../../types/index.js';
 
-function addToGroup(player: any, values: any[]): any {
-  const joiningRoomName = decodeURIComponent(values[0]);
+function addToGroup(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  const joiningRoomName = decodeURIComponent(String(values[0]));
   const joiningPlayer = player.system.getPlayer(joiningRoomName);
   if (!joiningPlayer) {
     logger.warn(`Room ${joiningRoomName} not found - can't group with ${player.roomName}`);
@@ -11,8 +11,8 @@ function addToGroup(player: any, values: any[]): any {
   return attachTo(joiningPlayer, player.coordinator);
 }
 
-function joinPlayer(player: any, values: any[]): any {
-  const receivingRoomName = decodeURIComponent(values[0]);
+function joinPlayer(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  const receivingRoomName = decodeURIComponent(String(values[0]));
   const receivingPlayer = player.system.getPlayer(receivingRoomName);
   if (!receivingPlayer) {
     logger.warn(`Room ${receivingRoomName} not found - can't make ${player.roomName} join it`);
@@ -21,18 +21,19 @@ function joinPlayer(player: any, values: any[]): any {
   return attachTo(player, receivingPlayer.coordinator);
 }
 
-function rinconUri(player: any): string {
-  return `x-rincon:${player.uuid}`;
+function rinconUri(coordinator: SonosCoordinator): string {
+  return `x-rincon:${coordinator.uuid}`;
 }
 
-function attachTo(player: any, coordinator: any): any {
+function attachTo(player: SonosPlayer, coordinator: SonosCoordinator): Promise<unknown> {
   return player.setAVTransport(rinconUri(coordinator));
 }
 
-function isolate(player: any): any {
+function isolate(player: SonosPlayer): Promise<unknown> {
   return player.becomeCoordinatorOfStandaloneGroup();
 }
 
+/** Registers the `add`, `join`, `isolate`, `ungroup`, and `leave` Sonos zone grouping actions. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('add', addToGroup);
   api.registerAction('isolate', isolate);

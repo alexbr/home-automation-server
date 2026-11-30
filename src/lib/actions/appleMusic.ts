@@ -1,4 +1,4 @@
-import type { SonosApiLike } from '../../types/index.js';
+import type { SonosApiLike, SonosPlayer } from '../../types/index.js';
 
 function getMetadata(id: string, parentUri: string, type: string, title: string): string {
   return `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
@@ -35,9 +35,9 @@ const PARENTS: Record<string, string> = {
   album: '00020000album%3a',
 };
 
-function appleMusic(player: any, values: any[]): any {
-  const action = values[0];
-  const trackID: string = values[1];
+function appleMusic(player: SonosPlayer, values: unknown[]): Promise<unknown> | undefined {
+  const action = String(values[0]);
+  const trackID = String(values[1]);
   const type = trackID.split(':')[0];
 
   const metadataID = METADATA_URI_STARTERS[type] + encodeURIComponent(trackID);
@@ -58,8 +58,10 @@ function appleMusic(player: any, values: any[]): any {
     const nextTrackNo = player.coordinator.state.trackNo + 1;
     return player.coordinator.addURIToQueue(uri, metadata, true, nextTrackNo);
   }
+  return undefined;
 }
 
+/** Registers the `applemusic` Sonos action for queuing or playing Apple Music items. */
 export default function register(api: SonosApiLike): void {
   api.registerAction('applemusic', appleMusic);
 }
