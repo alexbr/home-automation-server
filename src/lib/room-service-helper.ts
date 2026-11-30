@@ -1,4 +1,3 @@
-import _ from 'lodash';
 import mysql from 'mysql2/promise';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import settings from '../settings.js';
@@ -41,8 +40,7 @@ class RoomServiceHelper {
 
     if (settings.db && settings.db.mysql) {
       const mysqlConf = settings.db.mysql;
-      const printableConf = _.clone(mysqlConf);
-      printableConf.password = '*********';
+      const printableConf = { ...mysqlConf, password: '*********' };
       logger.info('setting up mysql connection', printableConf);
       this.mysqlPool = mysql.createPool({
         host: mysqlConf.host,
@@ -243,7 +241,7 @@ function findValidRoom(room: string | undefined): string | undefined {
   if (!validRooms || validRooms.length === 0) {
     return room;
   }
-  return _.find(validRooms, (vr) => vr.toLowerCase() === room.toLowerCase());
+  return validRooms.find((vr) => vr.toLowerCase() === room.toLowerCase());
 }
 
 function isBlank(value: string | undefined | null): value is undefined | null | '' {

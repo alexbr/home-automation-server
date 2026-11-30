@@ -10,6 +10,7 @@ import { checkAuth } from '../dist/lib/basic-auth.js';
 import { fetchJson, fetchText, HttpError } from '../dist/lib/helpers/http-fetch.js';
 import SonosAPI from '../dist/lib/sonos-api.js';
 import RoomServiceHelper from '../dist/lib/room-service-helper.js';
+import { parseSearchTerm, fetchWithAuthRetry, getMusicService } from '../dist/lib/music-search-service.js';
 
 function postJson(port, path, payload, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -484,7 +485,56 @@ async function runTests() {
     assert.ok(queries.length >= 5);
   });
 
+  test('parseSearchTerm extracts track, artist, and album specifiers', async () => {
+    const spotifyDef = getMusicService('spotify');
+    const parsedTrack = parseSearchTerm('spotify', 'song', 'track:Wish You Were Here artist:Pink Floyd', spotifyDef);
+    assert.strictEqual(parsedTrack.searchType, 1);
+    assert.strictEqual(decodeURIComponent(parsedTrack.newTerm), 'artist:Pink Floyd track:Wish You Were Here');
+
+    const parsedArtist = parseSearchTerm('spotify', 'song', 'artist:Led Zeppelin', spotifyDef);
+    assert.strictEqual(parsedArtist.searchType, 2);
+    assert.strictEqual(decodeURIComponent(parsedArtist.newTerm), 'artist:Led Zeppelin');
+  });
+
   if (typeof globalThis.fetch === 'function') {
+    test('fetchWithAuthRetry clears stale token and retries once on HTTP 401', async () => {
+      let tokenVersion = 1;
+      let clearCalls = 0;
+      let authCalls = 0;
+
+      const mockServer = http.createServer((req, res) => {
+        if (req.headers.authorization === 'Bearer token-2') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ tracks: { items: ['ok'] } }));
+        } else {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { status: 401, message: 'expired' } }));
+        }
+      });
+      await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+      const mockPort = mockServer.address().port;
+
+      const mockServiceDef = {
+        authenticate: async () => {
+          authCalls += 1;
+        },
+        clearToken: () => {
+          clearCalls += 1;
+          tokenVersion = 2;
+        },
+        headers: () => ({ Authorization: `Bearer token-${tokenVersion}` }),
+      };
+
+      try {
+        const result = await fetchWithAuthRetry(`http://127.0.0.1:${mockPort}/search`, mockServiceDef);
+        assert.deepStrictEqual(result, { tracks: { items: ['ok'] } });
+        assert.strictEqual(clearCalls, 1);
+        assert.strictEqual(authCalls, 2);
+      } finally {
+        await new Promise((resolve) => mockServer.close(resolve));
+      }
+    });
+
     test('http-fetch helper handles JSON, text, and HTTP errors via native fetch', async () => {
       const mockServer = http.createServer((req, res) => {
         if (req.url === '/json') {

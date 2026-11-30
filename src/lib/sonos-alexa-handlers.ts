@@ -1,5 +1,4 @@
 import { inspect } from 'util';
-import _ from 'lodash';
 import moment from 'moment';
 import Ask from 'ask-sdk-core';
 import type {
@@ -14,6 +13,7 @@ import type {
   Intent,
   IntentRequest,
   Response as AlexaResponse,
+  SessionEndedRequest,
   Slot,
 } from 'ask-sdk-model';
 import settings from '../settings.js';
@@ -84,7 +84,7 @@ class AlexaHandler {
             const intent = getIntent(handlerInput);
             this.debugInfo = {
               name,
-              slots: intent ? intent.slots : undefined,
+              slots: intent?.slots,
             };
           }
 
@@ -134,11 +134,12 @@ class AlexaHandler {
 
         let message = `OK, here you go. Intent was ${this.debugInfo.name}. `;
 
-        if (_.isEmpty(this.debugInfo.slots)) {
+        const slotEntries = this.debugInfo.slots ? Object.entries(this.debugInfo.slots) : [];
+        if (slotEntries.length === 0) {
           message += 'No slots.';
         } else {
-          message += _.reduce(this.debugInfo.slots, (s, slot, slotName) => {
-            const slotValue = _.get(slot, 'value', 'empty');
+          message += slotEntries.reduce((s, [slotName, slot]) => {
+            const slotValue = slot?.value ?? 'empty';
             if (s) {
               s += ', ';
             }
@@ -164,15 +165,15 @@ class AlexaHandler {
       AlbumIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const album = _.get(intent, 'slots.Album.value') as string | undefined;
+        const album = intent?.slots?.Album?.value;
         if (!album) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const artist = getResolvedSlot(_.get(intent, 'slots.Artist'));
+        const artist = getResolvedSlot(intent?.slots?.Artist);
 
         try {
-          const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+          const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
           let query = album;
           if (artist) {
             query = `album:${album} artist:${artist}`;
@@ -194,13 +195,13 @@ class AlexaHandler {
       ArtistIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const artist = getResolvedSlot(_.get(intent, 'slots.Artist'));
+        const artist = getResolvedSlot(intent?.slots?.Artist);
         if (!artist) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
         try {
-          const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+          const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
           await this.musicHandler(room || '', service || '', 'song', 'artist:' + artist);
           const message = `Playing artist ${artist}`;
           return this.speakAndFinish(responseBuilder, message);
@@ -212,17 +213,14 @@ class AlexaHandler {
       TrackIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        let track = _.get(intent, 'slots.Title.value') as string | undefined;
-        if (!track) {
-          track = _.get(intent, 'slots.SearchTitle.value') as string | undefined;
-        }
+        const track = intent?.slots?.Title?.value || intent?.slots?.SearchTitle?.value;
 
         if (!track) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
-        const artist = getResolvedSlot(_.get(intent, 'slots.Artist'));
+        const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
+        const artist = getResolvedSlot(intent?.slots?.Artist);
 
         let query = 'track:' + track;
         if (artist) {
@@ -240,11 +238,11 @@ class AlexaHandler {
       SearchIntent: async (handlerInput) => {
         const { responseBuilder, attributesManager } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         const sessionAttributes = attributesManager.getSessionAttributes();
 
         // 1-indexed track number from client
-        const selectedTrack = _.get(intent, 'slots.TrackNumber.value') as string | undefined;
+        const selectedTrack = intent?.slots?.TrackNumber?.value;
 
         // We're in the second step, track was selected from a list
         if (selectedTrack) {
@@ -269,16 +267,13 @@ class AlexaHandler {
           );
         }
 
-        let song = _.get(intent, 'slots.Title.value') as string | undefined;
-        if (!song) {
-          song = _.get(intent, 'slots.SearchTitle.value') as string | undefined;
-        }
+        const song = intent?.slots?.Title?.value || intent?.slots?.SearchTitle?.value;
 
         if (!song) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const artist = getResolvedSlot(_.get(intent, 'slots.Artist'));
+        const artist = getResolvedSlot(intent?.slots?.Artist);
 
         let query = `track:${song}`;
         if (artist) {
@@ -289,7 +284,7 @@ class AlexaHandler {
         const values = [service, type, query];
 
         const actionResponse = await this.sonosAction('search', room, values);
-        const tracks = _.get(actionResponse, 'response.queueTracks') as MusicTrack[] | undefined;
+        const tracks = actionResponse.response?.queueTracks as MusicTrack[] | undefined;
 
         if (!tracks || tracks.length === 0) {
           return this.speakAndFinish(responseBuilder, `Sorry, no matches for ${song}.`);
@@ -350,13 +345,13 @@ class AlexaHandler {
       MusicIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const name = _.get(intent, 'slots.Title.value') as string | undefined;
+        const name = intent?.slots?.Title?.value;
         logger.info('looking for music', name);
         if (!name) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.musicHandler(room || '', service || '', 'song', name);
         const message = `Queued song ${name}`;
         return this.speakAndFinish(responseBuilder, message);
@@ -365,13 +360,13 @@ class AlexaHandler {
       MusicRadioIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const artist = getResolvedSlot(_.get(intent, 'slots.Artist'));
+        const artist = getResolvedSlot(intent?.slots?.Artist);
         logger.info('looking for artist', artist);
         if (!artist) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.musicHandler(room || '', service || '', 'station', artist);
         const message = `Started ${artist} radio`;
         return this.speakAndFinish(responseBuilder, message);
@@ -380,7 +375,7 @@ class AlexaHandler {
       PlayMoreByArtistIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.moreMusicHandler(room || '', service || '', 'song');
         return this.ok(responseBuilder);
       },
@@ -388,7 +383,7 @@ class AlexaHandler {
       PlayMoreLikeTrackIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room, service } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room, service } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.moreMusicHandler(room || '', service || '', 'station');
         return this.ok(responseBuilder);
       },
@@ -396,7 +391,7 @@ class AlexaHandler {
       PlayPresetIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent } = getRequestContext(handlerInput);
-        const preset = _.get(intent, 'slots.Preset.value') as string | undefined;
+        const preset = intent?.slots?.Preset?.value;
         if (!preset) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
@@ -408,13 +403,13 @@ class AlexaHandler {
       PlaylistIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const preset = _.get(intent, 'slots.Preset.value') as string | undefined;
+        const preset = intent?.slots?.Preset?.value;
         if (!preset) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
         try {
-          const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+          const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
           return await this.playlistHandler(handlerInput, room || '', preset, 'playlist');
         } catch (error) {
           return this.error(handlerInput, error, { preset });
@@ -424,14 +419,14 @@ class AlexaHandler {
       FavoriteIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const favorite = getResolvedSlot(_.get(intent, 'slots.Preset'));
+        const favorite = getResolvedSlot(intent?.slots?.Preset);
         logger.info(`found favorite ${favorite}`);
         if (!favorite) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
         try {
-          const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+          const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
           return await this.playlistHandler(handlerInput, room || '', favorite, 'favorite');
         } catch (error) {
           return this.error(handlerInput, error, { favorite });
@@ -441,7 +436,7 @@ class AlexaHandler {
       ChangeRoomIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const room = _.get(intent, 'slots.Room.value') as string | undefined;
+        const room = intent?.slots?.Room?.value;
         logger.info(`Changing ${deviceId} to ${room}`);
         if (!room) {
           return responseBuilder.addDelegateDirective().getResponse();
@@ -454,7 +449,7 @@ class AlexaHandler {
       ChangeServiceIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        let service = _.get(intent, 'slots.Service.value') as string | undefined;
+        let service = intent?.slots?.Service?.value;
         if (!service) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
@@ -477,12 +472,12 @@ class AlexaHandler {
       ChangeRoomAndServiceIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const room = _.get(intent, 'slots.Room.value') as string | undefined;
+        const room = intent?.slots?.Room?.value;
         if (!room) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        let service = _.get(intent, 'slots.Service.value') as string | undefined;
+        let service = intent?.slots?.Service?.value;
         if (!service) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
@@ -511,7 +506,7 @@ class AlexaHandler {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.sonosAction('pause', room);
         return this.ok(responseBuilder);
       },
@@ -525,7 +520,7 @@ class AlexaHandler {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
 
         await this.sonosAction('play', room);
         return this.ok(responseBuilder);
@@ -534,7 +529,7 @@ class AlexaHandler {
       SetSleepIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const durationIntent = _.get(intent, 'slots.Duration.value') as string | undefined;
+        const durationIntent = intent?.slots?.Duration?.value;
         if (!durationIntent) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
@@ -576,7 +571,7 @@ class AlexaHandler {
           message += remainder + (remainder > 1 ? ' seconds' : ' second');
         }
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.sonosAction('sleep', room, [durationSecs]);
         return this.speakAndFinish(responseBuilder, `Ok. Sleeping in ${message.trim()}`);
       },
@@ -584,7 +579,7 @@ class AlexaHandler {
       SetSleepOffIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.sonosAction('sleep', room, ['off']);
         return this.ok(responseBuilder);
       },
@@ -592,12 +587,12 @@ class AlexaHandler {
       SetVolumeIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const volume = _.get(intent, 'slots.Percent.value') as string | undefined;
+        const volume = intent?.slots?.Percent?.value;
         if (!volume) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         return this.volumeHandler(handlerInput, room || '', volume);
       },
 
@@ -605,11 +600,8 @@ class AlexaHandler {
         const ctx = getRequestContext(handlerInput);
         const { intent, deviceId } = ctx;
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
-        let volume = _.get(intent, 'slots.Volume.value') as string | number | undefined;
-        if (volume === undefined) {
-          volume = 5;
-        }
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
+        const volume: string | number = intent?.slots?.Volume?.value ?? 5;
 
         const volDown = `-${volume}`;
 
@@ -621,11 +613,8 @@ class AlexaHandler {
       VolumeUpIntent: async (handlerInput) => {
         const ctx = getRequestContext(handlerInput);
         const { intent, deviceId } = ctx;
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
-        let volume = _.get(intent, 'slots.Volume.value') as string | number | undefined;
-        if (volume === undefined) {
-          volume = 5;
-        }
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
+        const volume: string | number = intent?.slots?.Volume?.value ?? 5;
 
         const volUp = `+${volume}`;
 
@@ -638,7 +627,7 @@ class AlexaHandler {
       NextTrackIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.actOnCoordinator('next', room || '');
         return this.ok(responseBuilder);
       },
@@ -646,7 +635,7 @@ class AlexaHandler {
       PreviousTrackIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.actOnCoordinator('previous', room || '');
         return this.ok(responseBuilder);
       },
@@ -654,7 +643,7 @@ class AlexaHandler {
       WhatsPlayingIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         const actionResponse = await this.sonosAction('state', room);
         const stateResponse = actionResponse.response;
         const currentTrack = stateResponse.currentTrack;
@@ -685,7 +674,7 @@ class AlexaHandler {
         // Don't worry about result
         this.sendAmpCommand(ctx, 'mute').catch((err) => logger.error(err));
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.sonosAction('mute', room);
         return this.ok(responseBuilder);
       },
@@ -698,7 +687,7 @@ class AlexaHandler {
         // Don't worry about result
         this.sendAmpCommand(ctx, 'mute').catch((err) => logger.error(err));
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.sonosAction('unmute', room);
         return this.ok(responseBuilder);
       },
@@ -706,7 +695,7 @@ class AlexaHandler {
       ClearQueueIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.actOnCoordinator('clearqueue', room || '');
         return this.ok(responseBuilder);
       },
@@ -714,43 +703,43 @@ class AlexaHandler {
       RepeatIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const toggle = _.get(intent, 'slots.Toggle.value') as string | undefined;
+        const toggle = intent?.slots?.Toggle?.value;
         if (!toggle) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         return this.toggleHandler(responseBuilder, room || '', toggle, 'repeat');
       },
 
       ShuffleIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const toggle = _.get(intent, 'slots.Toggle.value') as string | undefined;
+        const toggle = intent?.slots?.Toggle?.value;
         if (!toggle) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         return this.toggleHandler(responseBuilder, room || '', toggle, 'shuffle');
       },
 
       CrossfadeIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const toggle = _.get(intent, 'slots.Toggle.value') as string | undefined;
+        const toggle = intent?.slots?.Toggle?.value;
         if (!toggle) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         return this.toggleHandler(responseBuilder, room || '', toggle, 'crossfade');
       },
 
       UngroupIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         await this.sonosAction('isolate', room);
         return this.ok(responseBuilder);
       },
@@ -758,12 +747,12 @@ class AlexaHandler {
       JoinGroupIntent: async (handlerInput) => {
         const { responseBuilder } = handlerInput;
         const { intent, deviceId } = getRequestContext(handlerInput);
-        const joiningRoom = _.get(intent, 'slots.JoiningRoom.value') as string | undefined;
+        const joiningRoom = intent?.slots?.JoiningRoom?.value;
         if (!joiningRoom) {
           return responseBuilder.addDelegateDirective().getResponse();
         }
 
-        let playingRoom = _.get(intent, 'slots.PlayingRoom.value') as string | undefined;
+        let playingRoom = intent?.slots?.PlayingRoom?.value;
 
         const { room } = await this.loadRoomAndService(deviceId, playingRoom);
         if (isBlank(playingRoom)) {
@@ -811,7 +800,7 @@ class AlexaHandler {
         const { intent, deviceId } = ctx;
 
         await this.sendAmpCommand(ctx, 'phono');
-        const { room } = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+        const { room } = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
         this.sonosAction('pause', room).catch((err) => logger.error(err));
         return this.ok(responseBuilder);
       },
@@ -867,7 +856,8 @@ class AlexaHandler {
         return getRequestType(handlerInput.requestEnvelope) === 'SessionEndedRequest';
       },
       handle: (handlerInput) => {
-        logger.info('session ended', _.get(handlerInput.requestEnvelope, 'request.reason'));
+        const request = handlerInput.requestEnvelope.request as SessionEndedRequest;
+        logger.info('session ended', request.reason);
         return handlerInput.responseBuilder.getResponse();
       },
     };
@@ -902,9 +892,11 @@ class AlexaHandler {
   async sendAmpCommand(ctx: AlexaRequestContext, cmd: string, options?: AmpCommandOptions): Promise<string | undefined> {
     const { intent, deviceId } = ctx;
 
-    const response = await this.loadRoomAndService(deviceId, _.get(intent, 'slots.Room.value'));
+    const response = await this.loadRoomAndService(deviceId, intent?.slots?.Room?.value);
     const { room } = response;
-    const ampSettings = _.find(settings.ampControl, (ac) => Boolean(room && room.toLowerCase() === ac.room.toLowerCase()));
+    const ampSettings = settings.ampControl?.find(
+      (ac) => Boolean(room && room.toLowerCase() === ac.room.toLowerCase())
+    );
     if (ampSettings) {
       return this.ampSendCmd(ampSettings.host, cmd, options);
     }
@@ -1116,7 +1108,7 @@ class AlexaHandler {
     const { responseBuilder } = handlerInput;
     const errorMessage = getErrorMessage(error);
     const intent = getIntent(handlerInput);
-    const room = _.get(intent, 'slots.Room.value');
+    const room = intent?.slots?.Room?.value;
     let message = '';
 
     const errorData = Object.assign({}, data, { room });
@@ -1151,7 +1143,7 @@ class AlexaHandler {
 }
 
 function getIntent(handlerInput: HandlerInput): Intent | undefined {
-  const request = _.get(handlerInput, 'requestEnvelope.request');
+  const request = handlerInput.requestEnvelope?.request;
   if (request && 'intent' in request) {
     return (request as IntentRequest).intent;
   }
@@ -1162,8 +1154,8 @@ function getRequestContext(handlerInput: HandlerInput): AlexaRequestContext {
   const requestEnvelope = handlerInput.requestEnvelope;
   return {
     intent: getIntent(handlerInput),
-    deviceId: _.get(requestEnvelope, 'context.System.device.deviceId'),
-    isDisplay: _.get(requestEnvelope, 'context.System.device.supportedInterfaces.Display'),
+    deviceId: requestEnvelope.context?.System?.device?.deviceId,
+    isDisplay: requestEnvelope.context?.System?.device?.supportedInterfaces?.Display,
   };
 }
 

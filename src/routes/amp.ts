@@ -1,4 +1,3 @@
-import _ from 'lodash';
 import { Router } from 'express';
 import type { Response } from 'express';
 import settings from '../settings.js';
@@ -8,10 +7,7 @@ import type { AmpCommandOptions } from '../lib/amp-control.js';
 
 const router = Router();
 
-let ampHost: string | undefined;
-if (settings.ampControl) {
-  ampHost = _.get(settings, 'ampControl[0].host');
-}
+const ampHost: string | undefined = settings.ampControl?.[0]?.host;
 
 router.all('*', checkAuth(settings));
 

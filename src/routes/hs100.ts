@@ -1,4 +1,3 @@
-import _ from 'lodash';
 import { Router } from 'express';
 import type { Response } from 'express';
 import { Client } from 'tplink-smarthome-api';
@@ -47,7 +46,7 @@ router.get('/info', (_req, res) => {
 
 router.get('/:plugname/state', (req, res) => {
   const plugname = req.params.plugname;
-  if (_.isEmpty(plugname)) {
+  if (!plugname) {
     return sendError(res, 'Plug name is required.');
   }
 
@@ -65,7 +64,7 @@ router.get('/:plugname/:state', (req, res) => {
   const plugname = req.params.plugname;
   let state = req.params.state;
 
-  if (_.isEmpty(plugname) || _.isEmpty(state)) {
+  if (!plugname || !state) {
     return sendError(res, 'Plug name and state are required.');
   }
 
@@ -96,7 +95,7 @@ router.get('/:plugname', (req, res) => {
 
 async function getAllPlugsData(): Promise<Record<string, PlugData>> {
   const plugsData: Record<string, PlugData> = {};
-  const promises = _.map(plugs, async (plug) => {
+  const promises = Object.values(plugs).map(async (plug) => {
     const plugData = await getPlugData(plug);
     plugsData[plugData.name] = plugData;
   });

@@ -1,4 +1,3 @@
-import _ from 'lodash';
 import type { RequestHandler } from 'express';
 import { warn } from './logger.js';
 import { parse } from 'basic-auth';
@@ -17,7 +16,7 @@ export function checkAuth(settings: Settings): RequestHandler {
       : undefined;
 
     if (!creds || creds.name !== username || creds.pass !== password) {
-      warn(`access denied for user ${_.get(creds, 'name', 'none given')} from ${req.headers['x-forwarded-for']}`);
+      warn(`access denied for user ${creds?.name ?? 'none given'} from ${req.headers['x-forwarded-for']}`);
       res.status(401);
       res.set('WWW-Authenticate', 'Basic realm=Authorization Required');
       res.end('Access denied');

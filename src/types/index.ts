@@ -103,5 +103,6 @@ export interface MusicServiceDef {
   urimeta: (type: string, resList: any) => { uri: string; metadata: string };
   headers: () => Record<string, string> | null;
   authenticate: () => Promise<void>;
+  clearToken?: () => void;
   [key: string]: any;
 }

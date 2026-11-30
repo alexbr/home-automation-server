@@ -1,163 +1,13 @@
-import { fetchJson, fetchText } from '../helpers/http-fetch.js';
-import { info, warn } from '../logger.js';
-import settings from '../../settings.js';
-import appleDef from '../music_services/appleDef.js';
-import spotifyDef from '../music_services/spotifyDef.js';
-import deezerDef from '../music_services/deezerDef.js';
+import { info } from '../logger.js';
 import libraryDef from '../music_services/libraryDef.js';
-import type { MusicServiceDef, MusicTrack, SonosApiLike } from '../../types/index.js';
-
-const eliteDef = deezerDef.init(true);
-
-const musicServices = ['apple', 'spotify', 'deezer', 'elite', 'library'];
-const serviceNames: Record<string, string> = {
-  apple: 'Apple Music',
-  spotify: 'Spotify',
-  deezer: 'Deezer',
-  elite: 'Deezer',
-  library: 'Library',
-};
-const musicTypes = ['album', 'song', 'station', 'load', 'playlist'];
-
-let country = 'US';
-let accountId = '';
-let accountSN: string | number = '';
-let searchType = 0;
-
-function getService(service: string): MusicServiceDef {
-  if (service === 'apple') {
-    return appleDef;
-  }
-  if (service === 'spotify') {
-    return spotifyDef;
-  }
-  if (service === 'deezer') {
-    return deezerDef;
-  }
-  if (service === 'elite') {
-    return eliteDef;
-  }
-  return libraryDef;
-}
-
-function getAccountId(player: any, service: string): Promise<{ accountId: string; accountSN: string | number } | void> {
-  accountId = '';
-
-  if (service !== 'library') {
-    info('making request to ', player.baseUrl + '/status/accounts');
-    return fetchText(player.baseUrl + '/status/accounts').then((res) => {
-      const actLoc = res.indexOf(player.system.getServiceType(serviceNames[service]));
-
-      if (actLoc !== -1) {
-        const idLoc = res.indexOf('<UN>', actLoc) + 4;
-        const snLoc = res.indexOf('SerialNum="', actLoc) + 11;
-
-        accountId = res.substring(idLoc, res.indexOf('</UN>', idLoc));
-        accountSN = res.substring(snLoc, res.indexOf('"', snLoc));
-      } else {
-        warn('could not get accountSN, trying to get from settings');
-        accountSN = settings[service] ? settings[service].accountSN : 3;
-      }
-
-      return { accountId, accountSN };
-    });
-  }
-
-  return Promise.resolve();
-}
-
-async function doSearch(service: string, type: string, term: string): Promise<any> {
-  const serviceDef = getService(service);
-  let url = serviceDef.search[type];
-  const authenticate = serviceDef.authenticate;
-
-  const decodedTerm = decodeURIComponent(term);
-
-  let newTerm = '';
-  let trackPos = -1;
-  let artistPos = -1;
-
-  if (decodedTerm.indexOf(':') > -1) {
-    let artist = '';
-    let album = '';
-    let track = '';
-
-    const tokens = decodedTerm.split(' ');
-    const fields = ['artist', 'album', 'track', 'year'];
-    let tokenIndex = 0;
-
-    const accumulate = (): string => {
-      let accumulated = '';
-
-      while (tokenIndex < tokens.length) {
-        const token = tokens[tokenIndex];
-        const splitToken = token.split(':');
-
-        if (splitToken.length > 1 && fields.indexOf(splitToken[0].toLowerCase()) > -1) {
-          break;
-        }
-
-        accumulated += tokens[tokenIndex] + ' ';
-        tokenIndex++;
-      }
-
-      return accumulated.trim();
-    };
-
-    while (tokenIndex < tokens.length) {
-      const token = tokens[tokenIndex++];
-      const splitToken = token.split(':');
-
-      if (splitToken.length > 1) {
-        const prefix = splitToken[0].toLowerCase();
-        const suffix = splitToken[1];
-
-        if (prefix === 'artist') {
-          artistPos = tokenIndex;
-          artist = (suffix + ' ' + accumulate()).trim();
-        } else if (prefix === 'album') {
-          album = (suffix + ' ' + accumulate()).trim();
-        } else if (prefix === 'track') {
-          trackPos = tokenIndex;
-          track = (suffix + ' ' + accumulate()).trim();
-        }
-      }
-    }
-
-    info(`type: ${type}, term: ${decodedTerm}, artist: ${artist}, album: ${album}, track: ${track}`);
-
-    newTerm = serviceDef.term(type, decodedTerm, artist, album, track);
-  } else {
-    newTerm = service === 'library' ? decodedTerm : encodeURIComponent(decodedTerm);
-  }
-
-  if (type === 'song') {
-    searchType = trackPos > -1 ? 1 : artistPos > -1 ? 2 : 0;
-  }
-
-  url += newTerm;
-
-  if (service === 'library') {
-    info(`library search url: ${url}`);
-    return libraryDef.searchlib(type, newTerm);
-  }
-
-  if (serviceDef.country !== '' && country === '') {
-    const res = await fetchJson<{ country: string }>('http://ipinfo.io');
-    country = res.country;
-    url += serviceDef.country + country;
-    info(`ipinfo search url: ${url}`);
-    await authenticate();
-    return fetchJson(url, { headers: serviceDef.headers() });
-  }
-
-  if (serviceDef.country !== '') {
-    url += serviceDef.country + country;
-  }
-  info(`search url: ${url}`);
-  await authenticate();
-  return fetchJson(url, { headers: serviceDef.headers() });
-}
+import {
+  executeMusicSearch,
+  getMusicAccountInfo,
+  getMusicService,
+  VALID_MUSIC_SERVICES,
+  VALID_MUSIC_TYPES,
+} from '../music-search-service.js';
+import type { MusicTrack, SonosApiLike } from '../../types/index.js';
 
 function shuffleInPlace<T>(items: T[]): T[] {
   let len = items.length;
@@ -170,8 +20,8 @@ function shuffleInPlace<T>(items: T[]): T[] {
   return items;
 }
 
-function loadTracks(player: any, service: string, type: string, tracksJson: any) {
-  const tracks = getService(service).tracks(type, tracksJson);
+function loadTracks(player: any, service: string, type: string, tracksJson: any, searchType: 0 | 1 | 2) {
+  const tracks = getMusicService(service).tracks(type, tracksJson);
 
   if (service === 'library' && type === 'album') {
     tracks.isArtist = true;
@@ -210,110 +60,93 @@ function loadTracks(player: any, service: string, type: string, tracksJson: any)
   return tracks;
 }
 
-function musicSearch(player: any, values: any[]): Promise<any> {
+async function musicSearch(player: any, values: any[]): Promise<any> {
   const service = String(values[0]).toLowerCase();
   const type = values[1];
   const term = values[2];
   const queueURI = 'x-rincon-queue:' + player.coordinator.uuid + '#0';
 
-  if (musicServices.indexOf(service) === -1) {
-    return Promise.reject('Invalid music service');
+  if (!VALID_MUSIC_SERVICES.has(service)) {
+    throw 'Invalid music service';
   }
 
-  if (musicTypes.indexOf(type) === -1) {
-    return Promise.reject('Invalid type ' + type);
+  if (!VALID_MUSIC_TYPES.has(type)) {
+    throw 'Invalid type ' + type;
   }
 
   if (service === 'library' && (type === 'load' || libraryDef.nolib())) {
     return libraryDef.load(player, type === 'load');
   }
 
-  return getAccountId(player, service)
-    .then(() => doSearch(service, type, term))
-    .then((resList) => {
-      const serviceDef = getService(service);
-      serviceDef.service(player, accountId, accountSN, country);
+  const { accountId, accountSN } = await getMusicAccountInfo(player, service);
+  const { resList, searchType, country } = await executeMusicSearch(service, type, term);
+  const serviceDef = getMusicService(service);
+  serviceDef.service(player, accountId, accountSN, country);
 
-      if (serviceDef.empty(type, resList)) {
-        return Promise.reject('No matches were found');
-      }
+  if (serviceDef.empty(type, resList)) {
+    throw 'No matches were found';
+  }
 
-      if (type === 'station') {
-        const UaM = serviceDef.urimeta(type, resList);
+  if (type === 'station') {
+    const UaM = serviceDef.urimeta(type, resList);
+    await player.coordinator.setAVTransport(UaM.uri, UaM.metadata);
+    return player.coordinator.play();
+  }
 
-        return player.coordinator.setAVTransport(UaM.uri, UaM.metadata).then(() => player.coordinator.play());
-      }
+  if ((type === 'album' || type === 'playlist') && service !== 'library') {
+    const UaM = serviceDef.urimeta(type, resList);
+    info('found metadata', UaM);
 
-      if ((type === 'album' || type === 'playlist') && service !== 'library') {
-        const UaM = serviceDef.urimeta(type, resList);
-        info('found metadata', UaM);
+    await player.coordinator.clearQueue();
+    await player.coordinator.setAVTransport(queueURI, '');
+    await player.coordinator.addURIToQueue(UaM.uri, UaM.metadata, true, 1);
+    return player.coordinator.play();
+  }
 
-        return player.coordinator
-          .clearQueue()
-          .then(() => player.coordinator.setAVTransport(queueURI, ''))
-          .then(() => player.coordinator.addURIToQueue(UaM.uri, UaM.metadata, true, 1))
-          .then(() => player.coordinator.play());
-      }
+  const tracks = loadTracks(player, service, type, resList, searchType);
 
-      const tracks = loadTracks(player, service, type, resList);
+  if (tracks.count === 0) {
+    throw 'No matches were found';
+  }
 
-      if (tracks.count === 0) {
-        return Promise.reject('No matches were found');
-      }
+  if (tracks.isArtist) {
+    await player.coordinator.clearQueue();
+    await player.coordinator.setAVTransport(queueURI, '');
+    info(`adding uri to queue: ${tracks.queueTracks[0].uri}`);
+    await player.coordinator.addURIToQueue(
+      tracks.queueTracks[0].uri,
+      tracks.queueTracks[0].metadata,
+      true,
+      1
+    );
+    await player.coordinator.play();
 
-      if (tracks.isArtist) {
-        return player.coordinator
-          .clearQueue()
-          .then(() => player.coordinator.setAVTransport(queueURI, ''))
-          .then(() => {
-            info(`adding uri to queue: ${tracks.queueTracks[0].uri}`);
-            return player.coordinator.addURIToQueue(
-              tracks.queueTracks[0].uri,
-              tracks.queueTracks[0].metadata,
-              true,
-              1
-            );
-          })
-          .then(() => player.coordinator.play())
-          .then(() => {
-            // XXX: don't return this promise, it will generally take
-            // too long and alexa skills will timeout
-            tracks.queueTracks.slice(1).reduce((promise: Promise<any>, track: MusicTrack, index: number) => {
-              info(`adding uri to queue: ${track.uri}`);
-              return promise.then(() =>
-                player.coordinator.addURIToQueue(track.uri, track.metadata, true, index + 2)
-              );
-            }, Promise.resolve());
-          });
-      }
+    // XXX: don't await remaining tracks, it can take too long and time out Alexa skills
+    void tracks.queueTracks.slice(1).reduce((promise: Promise<any>, track: MusicTrack, index: number) => {
+      info(`adding uri to queue: ${track.uri}`);
+      return promise.then(() =>
+        player.coordinator.addURIToQueue(track.uri, track.metadata, true, index + 2)
+      );
+    }, Promise.resolve());
+    return;
+  }
 
-      let empty = false;
-      let nextTrackNo = 0;
+  const queue: any[] = await player.coordinator.getQueue(0, 1);
+  const empty = queue.length === 0;
+  const nextTrackNo = empty ? 1 : player.coordinator.state.trackNo + 1;
 
-      return player.coordinator
-        .getQueue(0, 1)
-        .then((queue: any[]) => {
-          empty = queue.length === 0;
-          nextTrackNo = empty ? 1 : player.coordinator.state.trackNo + 1;
-        })
-        .then(() => {
-          info(`adding uri to queue: ${tracks.queueTracks[0].uri}`);
-          return player.coordinator.addURIToQueue(
-            tracks.queueTracks[0].uri,
-            tracks.queueTracks[0].metadata,
-            true,
-            nextTrackNo
-          );
-        })
-        .then(() => player.coordinator.setAVTransport(queueURI, ''))
-        .then(() => {
-          if (!empty) {
-            return player.coordinator.trackSeek(nextTrackNo);
-          }
-          return Promise.resolve();
-        })
-        .then(() => player.coordinator.play());
-    });
+  info(`adding uri to queue: ${tracks.queueTracks[0].uri}`);
+  await player.coordinator.addURIToQueue(
+    tracks.queueTracks[0].uri,
+    tracks.queueTracks[0].metadata,
+    true,
+    nextTrackNo
+  );
+  await player.coordinator.setAVTransport(queueURI, '');
+  if (!empty) {
+    await player.coordinator.trackSeek(nextTrackNo);
+  }
+  return player.coordinator.play();
 }
 
 export default function register(api: SonosApiLike): void {

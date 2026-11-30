@@ -55,6 +55,7 @@ const spotifyDef: MusicServiceDef = {
   urimeta: getURIandMetadata,
   headers: getTokenHeaders,
   authenticate: authenticateService,
+  clearToken: clearAccessToken,
 };
 
 const toBase64 = (value: string): string => Buffer.from(value).toString('base64');
@@ -110,6 +111,11 @@ function getTokenHeaders(): Record<string, string> | null {
   return {
     Authorization: `Bearer ${clientToken}`,
   };
+}
+
+function clearAccessToken(): void {
+  clientToken = null;
+  clientTokenExpiresAt = 0;
 }
 
 function authenticateService(): Promise<void> {
