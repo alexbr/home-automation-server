@@ -362,7 +362,7 @@ class AlexaHandler {
           return responseBuilder
             .speak(question)
             .reprompt(question)
-            .addElicitSlotDirective('TrackNumber')
+            .addElicitSlotDirective('TrackNumber', intent)
             .getResponse();
         }
 
@@ -492,7 +492,7 @@ class AlexaHandler {
           return responseBuilder
             .speak(message)
             .reprompt(message)
-            .addElicitSlotDirective('Service')
+            .addElicitSlotDirective('Service', intent)
             .getResponse();
         }
 
@@ -520,7 +520,7 @@ class AlexaHandler {
           return responseBuilder
             .speak(message)
             .reprompt(message)
-            .addElicitSlotDirective('Service')
+            .addElicitSlotDirective('Service', intent)
             .getResponse();
         }
 

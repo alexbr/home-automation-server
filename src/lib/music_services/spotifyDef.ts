@@ -180,19 +180,19 @@ function setService(player: SonosPlayer, _p_accountId: string, p_accountSN: stri
 }
 
 function getSearchTerm(_type: string, _term: string, artist: string, album: string, track: string): string {
-  let newTerm = '';
+  const parts: string[] = [];
 
   if (album !== '') {
-    newTerm = `album: ${album}`;
+    parts.push(`album:"${album}"`);
   }
   if (artist !== '') {
-    newTerm = `${newTerm} artist: ${artist}`;
+    parts.push(`artist:"${artist}"`);
   }
   if (track !== '') {
-    newTerm = `${newTerm} track: ${track}`;
+    parts.push(`track:"${track}"`);
   }
 
-  return encodeURIComponent(newTerm);
+  return encodeURIComponent(parts.join(' '));
 }
 
 function getMetadata(type: string, id: string, name: string, title: string, parentUri?: string): string {

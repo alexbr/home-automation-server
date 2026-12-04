@@ -442,7 +442,10 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     );
     const body1 = step1.body as AlexaBody;
     assert.equal(step1.statusCode, 200);
-    assert.deepEqual(body1.response.directives, [{ type: 'Dialog.ElicitSlot', slotToElicit: 'TrackNumber' }]);
+    assert.equal(body1.response.directives?.length, 1);
+    assert.equal(body1.response.directives?.[0].type, 'Dialog.ElicitSlot');
+    assert.equal(body1.response.directives?.[0].slotToElicit, 'TrackNumber');
+    assert.equal((body1.response.directives?.[0] as { updatedIntent?: { name: string } }).updatedIntent?.name, 'SearchIntent');
     assert.equal((body1.sessionAttributes.tracksToSelect as MusicTrack[]).length, 2);
 
     const step2 = await postJson(
@@ -479,7 +482,10 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     );
     const body = res.body as AlexaBody;
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(body.response.directives, [{ type: 'Dialog.ElicitSlot', slotToElicit: 'Service' }]);
+    assert.equal(body.response.directives?.length, 1);
+    assert.equal(body.response.directives?.[0].type, 'Dialog.ElicitSlot');
+    assert.equal(body.response.directives?.[0].slotToElicit, 'Service');
+    assert.equal((body.response.directives?.[0] as { updatedIntent?: { name: string } }).updatedIntent?.name, 'ChangeServiceIntent');
   });
 
   it('SetSleepIntent speaks sleep duration', async () => {
@@ -720,15 +726,15 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     const spotifyDef = getMusicService('spotify');
     const parsedTrack = parseSearchTerm('spotify', 'song', 'track:Wish You Were Here artist:Pink Floyd', spotifyDef);
     assert.equal(parsedTrack.searchType, 1);
-    assert.equal(decodeURIComponent(parsedTrack.newTerm), ' artist: Pink Floyd track: Wish You Were Here');
+    assert.equal(decodeURIComponent(parsedTrack.newTerm), 'artist:"Pink Floyd" track:"Wish You Were Here"');
 
     const parsedArtist = parseSearchTerm('spotify', 'song', 'artist:Led Zeppelin', spotifyDef);
     assert.equal(parsedArtist.searchType, 2);
-    assert.equal(decodeURIComponent(parsedArtist.newTerm), ' artist: Led Zeppelin');
+    assert.equal(decodeURIComponent(parsedArtist.newTerm), 'artist:"Led Zeppelin"');
 
     const parsedAlbum = parseSearchTerm('spotify', 'album', 'album:Dark Side of the Moon artist:Pink Floyd', spotifyDef);
     assert.equal(parsedAlbum.searchType, 0);
-    assert.equal(decodeURIComponent(parsedAlbum.newTerm), 'album: Dark Side of the Moon artist: Pink Floyd');
+    assert.equal(decodeURIComponent(parsedAlbum.newTerm), 'album:"Dark Side of the Moon" artist:"Pink Floyd"');
   });
 
   it('fetchWithAuthRetry clears stale token and retries once on HTTP 401', async () => {
