@@ -1,3 +1,4 @@
+import { enableDragReorder } from '../drag-reorder.js';
 import {
   CONTROL_DOMAINS,
   compareByName,
@@ -164,6 +165,7 @@ export const haFavoritesWidget = {
 
       const tile = document.createElement('div');
       tile.className = `ha-fav-tile ${stateInfo.active ? 'is-on' : ''}`;
+      tile.dataset.dragId = entity.entity_id;
       tile.setAttribute('role', 'button');
       tile.tabIndex = 0;
 
@@ -325,6 +327,13 @@ export const haFavoritesWidget = {
       pinnedEntities.forEach((entity, idx) => {
         const row = document.createElement('div');
         row.className = 'ha-fav-order-row';
+        row.dataset.dragId = entity.entity_id;
+
+        const grip = document.createElement('span');
+        grip.className = 'drag-handle';
+        grip.title = 'Drag to reorder';
+        grip.setAttribute('aria-hidden', 'true');
+        grip.textContent = '⋮⋮';
 
         const meta = document.createElement('div');
         meta.className = 'plug-meta';
@@ -375,7 +384,7 @@ export const haFavoritesWidget = {
         });
 
         rowControls.append(upBtn, downBtn, removeBtn);
-        row.append(meta, rowControls);
+        row.append(grip, meta, rowControls);
         orderListEl.appendChild(row);
       });
 
@@ -525,6 +534,25 @@ export const haFavoritesWidget = {
       }
     }
 
+    const tileDrag = enableDragReorder(viewContainer, {
+      itemSelector: '.ha-fav-tile[data-drag-id]',
+      orientation: 'grid',
+      getId: (el) => el.dataset.dragId,
+      onReorder: (fromId, toId, placeAfter) => {
+        ctx.reorderPinnedHaEntity?.(fromId, toId, placeAfter);
+      },
+    });
+
+    const editorDrag = enableDragReorder(orderListEl, {
+      itemSelector: '.ha-fav-order-row[data-drag-id]',
+      orientation: 'vertical',
+      ignoreSelector: 'button, input, select, textarea',
+      getId: (el) => el.dataset.dragId,
+      onReorder: (fromId, toId, placeAfter) => {
+        ctx.reorderPinnedHaEntity?.(fromId, toId, placeAfter);
+      },
+    });
+
     const onUpdated = () => render();
     ctx.events.addEventListener('ha-updated', onUpdated);
     ctx.events.addEventListener('ha-pins-changed', onUpdated);
@@ -535,6 +563,8 @@ export const haFavoritesWidget = {
         return ctx.ha.refresh();
       },
       destroy() {
+        tileDrag.destroy();
+        editorDrag.destroy();
         ctx.events.removeEventListener('ha-updated', onUpdated);
         ctx.events.removeEventListener('ha-pins-changed', onUpdated);
         if (brightnessTimer) {

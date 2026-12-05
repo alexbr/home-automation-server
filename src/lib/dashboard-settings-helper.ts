@@ -11,10 +11,16 @@ export interface DeviceDashboardPrefs {
   selectedRoom?: string;
   deviceName?: string;
   haPinnedEntities?: string[];
+  haControlOrder?: string[];
+  sonosFavoriteOrder?: string[];
   updatedAt?: string;
 }
 
-function sanitizeEntityIds(raw: unknown): string[] | undefined {
+function sanitizeUniqueStrings(
+  raw: unknown,
+  maxLen: number,
+  pattern?: RegExp
+): string[] | undefined {
   if (!Array.isArray(raw)) {
     return undefined;
   }
@@ -24,14 +30,22 @@ function sanitizeEntityIds(raw: unknown): string[] | undefined {
     if (typeof item !== 'string') {
       continue;
     }
-    const trimmed = item.trim();
-    if (!HA_ENTITY_ID_REGEX.test(trimmed) || seen.has(trimmed)) {
+    const trimmed = item.trim().slice(0, maxLen);
+    if (!trimmed || (pattern && !pattern.test(trimmed)) || seen.has(trimmed)) {
       continue;
     }
     seen.add(trimmed);
     result.push(trimmed);
   }
   return result;
+}
+
+function sanitizeEntityIds(raw: unknown): string[] | undefined {
+  return sanitizeUniqueStrings(raw, 193, HA_ENTITY_ID_REGEX);
+}
+
+function sanitizeStringList(raw: unknown, maxLen = 200): string[] | undefined {
+  return sanitizeUniqueStrings(raw, maxLen);
 }
 
 interface DeviceSettingsRow extends RowDataPacket {
@@ -150,6 +164,12 @@ export class DashboardSettingsHelper {
     if (Array.isArray(parsed.haPinnedEntities)) {
       prefs.haPinnedEntities = sanitizeEntityIds(parsed.haPinnedEntities);
     }
+    if (Array.isArray(parsed.haControlOrder)) {
+      prefs.haControlOrder = sanitizeEntityIds(parsed.haControlOrder);
+    }
+    if (Array.isArray(parsed.sonosFavoriteOrder)) {
+      prefs.sonosFavoriteOrder = sanitizeStringList(parsed.sonosFavoriteOrder);
+    }
     if (typeof parsed.selectedRoom === 'string' && parsed.selectedRoom.trim()) {
       prefs.selectedRoom = parsed.selectedRoom;
     }
@@ -203,6 +223,12 @@ export class DashboardSettingsHelper {
     }
     if (Array.isArray(prefs.haPinnedEntities)) {
       sanitized.haPinnedEntities = sanitizeEntityIds(prefs.haPinnedEntities);
+    }
+    if (Array.isArray(prefs.haControlOrder)) {
+      sanitized.haControlOrder = sanitizeEntityIds(prefs.haControlOrder);
+    }
+    if (Array.isArray(prefs.sonosFavoriteOrder)) {
+      sanitized.sonosFavoriteOrder = sanitizeStringList(prefs.sonosFavoriteOrder);
     }
 
     const settingsJson = JSON.stringify(sanitized);

@@ -1,3 +1,5 @@
+import { enableDragReorder } from '../drag-reorder.js';
+
 function createTilePlaceholderSvg() {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -34,6 +36,7 @@ export const sonosLibraryWidget = {
     let playlists = [];
     let presets = [];
     let loaded = { favorites: false, playlists: false, presets: false };
+    let currentFavoriteTitles = [];
     let searchType = 'song';
     let destroyed = false;
 
@@ -203,7 +206,7 @@ export const sonosLibraryWidget = {
       return tagged;
     }
 
-    function renderTileGrid(entries, emptyMsg, onSelect) {
+    function renderTileGrid(entries, emptyMsg, onSelect, gridOptions = {}) {
       const normalizedEntries = entries.map((entry) =>
         entry && typeof entry === 'object' && 'item' in entry && 'pinned' in entry
           ? entry
@@ -231,7 +234,10 @@ export const sonosLibraryWidget = {
         const title = typeof item === 'string' ? item : item.title || 'Untitled';
         const tile = document.createElement('button');
         tile.type = 'button';
-        tile.className = `media-tile${pinned ? ' is-pinned' : ''}`;
+        tile.className = `media-tile${pinned ? ' is-pinned' : ''}${gridOptions.draggable ? ' is-draggable' : ''}`;
+        if (gridOptions.draggable) {
+          tile.dataset.dragId = title;
+        }
 
         const row = document.createElement('div');
         row.className = 'media-tile-row';
@@ -391,20 +397,51 @@ export const sonosLibraryWidget = {
           return;
         }
         const pinnedFavorites = ctx.config.dashboard?.pinnedFavorites || [];
-        renderTileGrid(sortWithPinned(favorites, pinnedFavorites), 'No Sonos favorites found.', async (title) => {
-          const room = ctx.getSelectedRoom();
-          if (!room) {
-            ctx.notify('Select a Sonos room first', 'error');
-            return;
-          }
-          try {
-            await ctx.api.sonos.playFavorite(room, title);
-            ctx.notify(`Playing favorite "${title}" in ${room}`, 'success');
-            ctx.refreshAll();
-          } catch (err) {
-            ctx.notify(`Favorite error: ${err.message}`, 'error');
-          }
-        });
+        let sortedFavorites = sortWithPinned(favorites, pinnedFavorites);
+        const customOrder = ctx.getSonosFavoriteOrder?.() || [];
+        if (customOrder.length > 0) {
+          const orderIndex = new Map(customOrder.map((t, idx) => [t, idx]));
+          sortedFavorites = sortedFavorites
+            .map((entry, idx) => {
+              const label = typeof entry.item === 'string' ? entry.item : entry.item?.title || '';
+              return { entry, idx, rank: orderIndex.get(label) };
+            })
+            .sort((a, b) => {
+              if (a.rank !== undefined && b.rank !== undefined) {
+                return a.rank - b.rank;
+              }
+              if (a.rank !== undefined) {
+                return -1;
+              }
+              if (b.rank !== undefined) {
+                return 1;
+              }
+              return a.idx - b.idx;
+            })
+            .map((x) => x.entry);
+        }
+        currentFavoriteTitles = sortedFavorites.map(({ item }) =>
+          typeof item === 'string' ? item : item?.title || 'Untitled'
+        );
+        renderTileGrid(
+          sortedFavorites,
+          'No Sonos favorites found.',
+          async (title) => {
+            const room = ctx.getSelectedRoom();
+            if (!room) {
+              ctx.notify('Select a Sonos room first', 'error');
+              return;
+            }
+            try {
+              await ctx.api.sonos.playFavorite(room, title);
+              ctx.notify(`Playing favorite "${title}" in ${room}`, 'success');
+              ctx.refreshAll();
+            } catch (err) {
+              ctx.notify(`Favorite error: ${err.message}`, 'error');
+            }
+          },
+          { draggable: true }
+        );
       } else if (activeTab === 'playlists') {
         if (!loaded.playlists) {
           const loading = document.createElement('div');
@@ -455,8 +492,23 @@ export const sonosLibraryWidget = {
       renderBody();
     }
 
+    const dragController = enableDragReorder(bodyEl, {
+      itemSelector: '.media-tile[data-drag-id]',
+      orientation: 'grid',
+      getId: (el) => el.dataset.dragId,
+      onReorder: (fromTitle, toTitle, placeAfter) => {
+        ctx.reorderSonosFavorite?.(fromTitle, toTitle, placeAfter, currentFavoriteTitles);
+      },
+    });
+
     const onRoomChanged = () => updateRoomBadge();
+    const onSonosOrderChanged = () => {
+      if (activeTab === 'favorites') {
+        renderBody();
+      }
+    };
     ctx.events.addEventListener('room-changed', onRoomChanged);
+    ctx.events.addEventListener('sonos-order-changed', onSonosOrderChanged);
 
     render();
     ensureTabData();
@@ -467,7 +519,9 @@ export const sonosLibraryWidget = {
       },
       destroy() {
         destroyed = true;
+        dragController.destroy();
         ctx.events.removeEventListener('room-changed', onRoomChanged);
+        ctx.events.removeEventListener('sonos-order-changed', onSonosOrderChanged);
       },
     };
   },

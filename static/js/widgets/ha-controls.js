@@ -1,3 +1,4 @@
+import { enableDragReorder } from '../drag-reorder.js';
 import {
   CONTROL_DOMAINS,
   compareByName,
@@ -16,6 +17,7 @@ export const haControlsWidget = {
     let filterText = '';
     const initialPins = ctx.getPinnedHaEntities?.() || [];
     let activeTab = initialPins.length > 0 ? 'pinned' : 'lights';
+    let currentVisibleIds = [];
     const unlockPending = new Map();
     let brightnessTimer = null;
     let isDraggingBrightness = false;
@@ -93,9 +95,16 @@ export const haControlsWidget = {
     function renderEntityRow(entity, isPinned) {
       const row = document.createElement('div');
       row.className = 'ha-control-item';
+      row.dataset.dragId = entity.entity_id;
 
       const top = document.createElement('div');
       top.className = 'plug-row';
+
+      const grip = document.createElement('span');
+      grip.className = 'drag-handle';
+      grip.title = 'Drag to reorder';
+      grip.setAttribute('aria-hidden', 'true');
+      grip.textContent = '⋮⋮';
 
       const meta = document.createElement('div');
       meta.className = 'plug-meta';
@@ -140,7 +149,7 @@ export const haControlsWidget = {
           );
         });
         actions.append(pinBtn, btn);
-        top.append(meta, actions);
+        top.append(grip, meta, actions);
         row.appendChild(top);
         return row;
       }
@@ -175,7 +184,7 @@ export const haControlsWidget = {
           controls.appendChild(btn);
         }
         actions.append(pinBtn, controls);
-        top.append(meta, actions);
+        top.append(grip, meta, actions);
         row.appendChild(top);
         return row;
       }
@@ -198,7 +207,7 @@ export const haControlsWidget = {
       });
 
       actions.append(pinBtn, toggleBtn);
-      top.append(meta, actions);
+      top.append(grip, meta, actions);
       row.appendChild(top);
 
       if (entity.domain === 'light' && isOn && supportsBrightness(entity)) {
@@ -346,8 +355,26 @@ export const haControlsWidget = {
 
       filterRow.hidden = controls.length <= 6;
 
+      const customOrder = ctx.getHaControlOrder?.() || [];
+      const orderIndex = new Map(customOrder.map((id, idx) => [id, idx]));
       const scoped = tabGroups[activeTab] || controls;
-      const filtered = scoped.filter((e) => matchesSearch(e, filterText)).sort(compareByName);
+      const filtered = scoped
+        .filter((e) => matchesSearch(e, filterText))
+        .sort((a, b) => {
+          const idxA = orderIndex.get(a.entity_id);
+          const idxB = orderIndex.get(b.entity_id);
+          if (idxA !== undefined && idxB !== undefined) {
+            return idxA - idxB;
+          }
+          if (idxA !== undefined) {
+            return -1;
+          }
+          if (idxB !== undefined) {
+            return 1;
+          }
+          return compareByName(a, b);
+        });
+      currentVisibleIds = filtered.map((e) => e.entity_id);
 
       countBadge.textContent =
         filtered.length === controls.length
@@ -405,9 +432,20 @@ export const haControlsWidget = {
       }
     }
 
+    const dragController = enableDragReorder(listEl, {
+      itemSelector: '.ha-control-item[data-drag-id]',
+      orientation: 'vertical',
+      ignoreSelector: 'input, select, textarea, button, .volume-slider',
+      getId: (el) => el.dataset.dragId,
+      onReorder: (fromId, toId, placeAfter) => {
+        ctx.reorderHaControl?.(fromId, toId, placeAfter, currentVisibleIds);
+      },
+    });
+
     const onUpdated = () => render();
     ctx.events.addEventListener('ha-updated', onUpdated);
     ctx.events.addEventListener('ha-pins-changed', onUpdated);
+    ctx.events.addEventListener('ha-order-changed', onUpdated);
     render();
 
     return {
@@ -415,8 +453,10 @@ export const haControlsWidget = {
         return ctx.ha.refresh();
       },
       destroy() {
+        dragController.destroy();
         ctx.events.removeEventListener('ha-updated', onUpdated);
         ctx.events.removeEventListener('ha-pins-changed', onUpdated);
+        ctx.events.removeEventListener('ha-order-changed', onUpdated);
         if (brightnessTimer) {
           clearTimeout(brightnessTimer);
         }

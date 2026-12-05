@@ -1,4 +1,5 @@
 import { createApiClients } from './api.js';
+import { enableDragReorder, reorderIdList } from './drag-reorder.js';
 import { sonosPlayerWidget } from './widgets/sonos-player.js';
 import { sonosLibraryWidget } from './widgets/sonos-library.js';
 import { haFavoritesWidget } from './widgets/ha-favorites.js';
@@ -12,6 +13,29 @@ import { linksWidget } from './widgets/links.js';
 const LAYOUT_STORAGE_KEY = 'home-automation-dashboard-layout-v1';
 const ROOM_STORAGE_KEY = 'home-automation-selected-room-v1';
 const HA_PINNED_STORAGE_KEY = 'home-automation-ha-pinned-v1';
+const HA_CONTROL_ORDER_STORAGE_KEY = 'home-automation-ha-order-v1';
+const SONOS_FAV_ORDER_STORAGE_KEY = 'home-automation-sonos-fav-order-v1';
+
+function loadSavedStringList(prefsValue, storageKey) {
+  if (Array.isArray(prefsValue)) {
+    return [...prefsValue];
+  }
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalStringList(storageKey, list) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(list));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 /**
  * Modular widget registry. Future integrations (such as Home Assistant)
@@ -168,18 +192,18 @@ function initDashboard() {
   }
   let deviceName =
     typeof deviceInfo.prefs?.deviceName === 'string' ? deviceInfo.prefs.deviceName : '';
-  let haPinnedEntities = (() => {
-    if (Array.isArray(deviceInfo.prefs?.haPinnedEntities)) {
-      return [...deviceInfo.prefs.haPinnedEntities];
-    }
-    try {
-      const raw = localStorage.getItem(HA_PINNED_STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : null;
-      return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
-    } catch {
-      return [];
-    }
-  })();
+  let haPinnedEntities = loadSavedStringList(
+    deviceInfo.prefs?.haPinnedEntities,
+    HA_PINNED_STORAGE_KEY
+  );
+  let haControlOrder = loadSavedStringList(
+    deviceInfo.prefs?.haControlOrder,
+    HA_CONTROL_ORDER_STORAGE_KEY
+  );
+  let sonosFavoriteOrder = loadSavedStringList(
+    deviceInfo.prefs?.sonosFavoriteOrder,
+    SONOS_FAV_ORDER_STORAGE_KEY
+  );
   let persistTimer = null;
 
   if (deviceStorageBadge) {
@@ -211,6 +235,8 @@ function initDashboard() {
         selectedRoom: selectedRoom || undefined,
         deviceName,
         haPinnedEntities,
+        haControlOrder,
+        sonosFavoriteOrder,
       },
       deviceInfo.id
     );
@@ -311,14 +337,46 @@ function initDashboard() {
     const target = haPinnedEntities[nextIdx];
     haPinnedEntities[nextIdx] = haPinnedEntities[idx];
     haPinnedEntities[idx] = target;
-    try {
-      localStorage.setItem(HA_PINNED_STORAGE_KEY, JSON.stringify(haPinnedEntities));
-    } catch {
-      // Ignore storage errors
-    }
+    saveLocalStringList(HA_PINNED_STORAGE_KEY, haPinnedEntities);
     scheduleDeviceSettingsSave();
     events.dispatchEvent(new CustomEvent('ha-pins-changed', { detail: { entityId } }));
     return true;
+  }
+
+  function reorderPinnedHaEntity(fromId, toId, placeAfter) {
+    const updated = reorderIdList(haPinnedEntities, haPinnedEntities, fromId, toId, placeAfter);
+    haPinnedEntities = updated;
+    saveLocalStringList(HA_PINNED_STORAGE_KEY, haPinnedEntities);
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('ha-pins-changed'));
+  }
+
+  function getHaControlOrder() {
+    return [...haControlOrder];
+  }
+
+  function reorderHaControl(fromId, toId, placeAfter, visibleIds) {
+    haControlOrder = reorderIdList(haControlOrder, visibleIds, fromId, toId, placeAfter);
+    saveLocalStringList(HA_CONTROL_ORDER_STORAGE_KEY, haControlOrder);
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('ha-order-changed'));
+  }
+
+  function getSonosFavoriteOrder() {
+    return [...sonosFavoriteOrder];
+  }
+
+  function reorderSonosFavorite(fromTitle, toTitle, placeAfter, visibleTitles) {
+    sonosFavoriteOrder = reorderIdList(
+      sonosFavoriteOrder,
+      visibleTitles,
+      fromTitle,
+      toTitle,
+      placeAfter
+    );
+    saveLocalStringList(SONOS_FAV_ORDER_STORAGE_KEY, sonosFavoriteOrder);
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('sonos-order-changed'));
   }
 
   const HA_WIDGET_IDS = ['ha-favorites', 'ha-controls', 'ha-scenes', 'ha-climate'];
@@ -623,6 +681,11 @@ function initDashboard() {
     getPinnedHaEntities,
     togglePinnedHaEntity,
     movePinnedHaEntity,
+    reorderPinnedHaEntity,
+    getHaControlOrder,
+    reorderHaControl,
+    getSonosFavoriteOrder,
+    reorderSonosFavorite,
     refreshAll,
   };
 
@@ -655,11 +718,23 @@ function initDashboard() {
       const section = document.createElement('section');
       section.className = `widget-card ${item.wide ? 'widget-wide' : 'widget-normal'}`;
       section.dataset.widgetId = item.id;
+      section.dataset.dragId = item.id;
       gridEl.appendChild(section);
 
       const inst = def.mount(section, ctx);
       if (inst) {
         mountedInstances.set(item.id, inst);
+      }
+
+      const headerEl = section.querySelector('.widget-header');
+      if (headerEl) {
+        const handleTarget = headerEl.querySelector('.widget-title-group') || headerEl;
+        const handle = document.createElement('span');
+        handle.className = 'widget-drag-handle';
+        handle.title = 'Drag to reorder widget';
+        handle.setAttribute('aria-hidden', 'true');
+        handle.textContent = '⋮⋮';
+        handleTarget.prepend(handle);
       }
     }
 
@@ -683,6 +758,13 @@ function initDashboard() {
 
       const li = document.createElement('li');
       li.className = 'customize-item';
+      li.dataset.dragId = item.id;
+
+      const dragGrip = document.createElement('span');
+      dragGrip.className = 'drag-handle';
+      dragGrip.title = 'Drag to reorder';
+      dragGrip.setAttribute('aria-hidden', 'true');
+      dragGrip.textContent = '⋮⋮';
 
       const info = document.createElement('div');
       info.className = 'customize-item-info';
@@ -705,7 +787,40 @@ function initDashboard() {
         item.enabled = !item.enabled;
         saveLayout(layout);
         renderCustomizeList();
-        mountGrid();
+        function reorderLayoutWidget(fromId, toId, placeAfter) {
+    const newOrder = reorderIdList(
+      layout.map((w) => w.id),
+      layout.map((w) => w.id),
+      fromId,
+      toId,
+      placeAfter
+    );
+    const byId = new Map(layout.map((w) => [w.id, w]));
+    layout = newOrder.map((id) => byId.get(id)).filter(Boolean);
+    saveLayout(layout);
+    renderCustomizeList();
+    mountGrid();
+  }
+
+  enableDragReorder(gridEl, {
+    itemSelector: '.widget-card[data-drag-id]',
+    handleSelector: '.widget-header',
+    ignoreSelector: 'button, input, select, a, .volume-slider',
+    orientation: 'grid',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  enableDragReorder(customizeList, {
+    itemSelector: '.customize-item[data-drag-id]',
+    handleSelector: '.customize-item',
+    ignoreSelector: 'button, input, select',
+    orientation: 'vertical',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  mountGrid();
       });
 
       const sizeBtn = document.createElement('button');
@@ -716,7 +831,40 @@ function initDashboard() {
         item.wide = !item.wide;
         saveLayout(layout);
         renderCustomizeList();
-        mountGrid();
+        function reorderLayoutWidget(fromId, toId, placeAfter) {
+    const newOrder = reorderIdList(
+      layout.map((w) => w.id),
+      layout.map((w) => w.id),
+      fromId,
+      toId,
+      placeAfter
+    );
+    const byId = new Map(layout.map((w) => [w.id, w]));
+    layout = newOrder.map((id) => byId.get(id)).filter(Boolean);
+    saveLayout(layout);
+    renderCustomizeList();
+    mountGrid();
+  }
+
+  enableDragReorder(gridEl, {
+    itemSelector: '.widget-card[data-drag-id]',
+    handleSelector: '.widget-header',
+    ignoreSelector: 'button, input, select, a, .volume-slider',
+    orientation: 'grid',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  enableDragReorder(customizeList, {
+    itemSelector: '.customize-item[data-drag-id]',
+    handleSelector: '.customize-item',
+    ignoreSelector: 'button, input, select',
+    orientation: 'vertical',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  mountGrid();
       });
 
       const upBtn = document.createElement('button');
@@ -733,7 +881,40 @@ function initDashboard() {
         layout[index] = prev;
         saveLayout(layout);
         renderCustomizeList();
-        mountGrid();
+        function reorderLayoutWidget(fromId, toId, placeAfter) {
+    const newOrder = reorderIdList(
+      layout.map((w) => w.id),
+      layout.map((w) => w.id),
+      fromId,
+      toId,
+      placeAfter
+    );
+    const byId = new Map(layout.map((w) => [w.id, w]));
+    layout = newOrder.map((id) => byId.get(id)).filter(Boolean);
+    saveLayout(layout);
+    renderCustomizeList();
+    mountGrid();
+  }
+
+  enableDragReorder(gridEl, {
+    itemSelector: '.widget-card[data-drag-id]',
+    handleSelector: '.widget-header',
+    ignoreSelector: 'button, input, select, a, .volume-slider',
+    orientation: 'grid',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  enableDragReorder(customizeList, {
+    itemSelector: '.customize-item[data-drag-id]',
+    handleSelector: '.customize-item',
+    ignoreSelector: 'button, input, select',
+    orientation: 'vertical',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  mountGrid();
       });
 
       const downBtn = document.createElement('button');
@@ -750,11 +931,44 @@ function initDashboard() {
         layout[index] = next;
         saveLayout(layout);
         renderCustomizeList();
-        mountGrid();
+        function reorderLayoutWidget(fromId, toId, placeAfter) {
+    const newOrder = reorderIdList(
+      layout.map((w) => w.id),
+      layout.map((w) => w.id),
+      fromId,
+      toId,
+      placeAfter
+    );
+    const byId = new Map(layout.map((w) => [w.id, w]));
+    layout = newOrder.map((id) => byId.get(id)).filter(Boolean);
+    saveLayout(layout);
+    renderCustomizeList();
+    mountGrid();
+  }
+
+  enableDragReorder(gridEl, {
+    itemSelector: '.widget-card[data-drag-id]',
+    handleSelector: '.widget-header',
+    ignoreSelector: 'button, input, select, a, .volume-slider',
+    orientation: 'grid',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  enableDragReorder(customizeList, {
+    itemSelector: '.customize-item[data-drag-id]',
+    handleSelector: '.customize-item',
+    ignoreSelector: 'button, input, select',
+    orientation: 'vertical',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  mountGrid();
       });
 
       controls.append(toggleBtn, sizeBtn, upBtn, downBtn);
-      li.append(info, controls);
+      li.append(dragGrip, info, controls);
       customizeList.appendChild(li);
     });
   }
@@ -799,16 +1013,22 @@ function initDashboard() {
     layout = getDefaultLayout(config.dashboard?.widgets);
     deviceName = '';
     haPinnedEntities = [];
+    haControlOrder = [];
+    sonosFavoriteOrder = [];
     if (deviceNameInput) {
       deviceNameInput.value = '';
     }
     try {
       localStorage.removeItem(LAYOUT_STORAGE_KEY);
       localStorage.removeItem(HA_PINNED_STORAGE_KEY);
+      localStorage.removeItem(HA_CONTROL_ORDER_STORAGE_KEY);
+      localStorage.removeItem(SONOS_FAV_ORDER_STORAGE_KEY);
     } catch {
       // Ignore
     }
     events.dispatchEvent(new CustomEvent('ha-pins-changed'));
+    events.dispatchEvent(new CustomEvent('ha-order-changed'));
+    events.dispatchEvent(new CustomEvent('sonos-order-changed'));
     if (isMysqlStorage) {
       try {
         await api.dashboard.resetDeviceSettings(deviceInfo.id);
@@ -817,7 +1037,40 @@ function initDashboard() {
       }
     }
     renderCustomizeList();
+    function reorderLayoutWidget(fromId, toId, placeAfter) {
+    const newOrder = reorderIdList(
+      layout.map((w) => w.id),
+      layout.map((w) => w.id),
+      fromId,
+      toId,
+      placeAfter
+    );
+    const byId = new Map(layout.map((w) => [w.id, w]));
+    layout = newOrder.map((id) => byId.get(id)).filter(Boolean);
+    saveLayout(layout);
+    renderCustomizeList();
     mountGrid();
+  }
+
+  enableDragReorder(gridEl, {
+    itemSelector: '.widget-card[data-drag-id]',
+    handleSelector: '.widget-header',
+    ignoreSelector: 'button, input, select, a, .volume-slider',
+    orientation: 'grid',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  enableDragReorder(customizeList, {
+    itemSelector: '.customize-item[data-drag-id]',
+    handleSelector: '.customize-item',
+    ignoreSelector: 'button, input, select',
+    orientation: 'vertical',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  mountGrid();
     notify('Dashboard layout reset to defaults', 'success');
   });
 
@@ -844,6 +1097,39 @@ function initDashboard() {
   btnRefreshAll.addEventListener('click', () => {
     refreshAll();
     notify('Refreshing systems...', 'info');
+  });
+
+  function reorderLayoutWidget(fromId, toId, placeAfter) {
+    const newOrder = reorderIdList(
+      layout.map((w) => w.id),
+      layout.map((w) => w.id),
+      fromId,
+      toId,
+      placeAfter
+    );
+    const byId = new Map(layout.map((w) => [w.id, w]));
+    layout = newOrder.map((id) => byId.get(id)).filter(Boolean);
+    saveLayout(layout);
+    renderCustomizeList();
+    mountGrid();
+  }
+
+  enableDragReorder(gridEl, {
+    itemSelector: '.widget-card[data-drag-id]',
+    handleSelector: '.widget-header',
+    ignoreSelector: 'button, input, select, a, .volume-slider',
+    orientation: 'grid',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
+  });
+
+  enableDragReorder(customizeList, {
+    itemSelector: '.customize-item[data-drag-id]',
+    handleSelector: '.customize-item',
+    ignoreSelector: 'button, input, select',
+    orientation: 'vertical',
+    getId: (el) => el.dataset.dragId,
+    onReorder: reorderLayoutWidget,
   });
 
   mountGrid();

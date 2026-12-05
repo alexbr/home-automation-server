@@ -1131,6 +1131,8 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       selectedRoom: 'Kitchen',
       deviceName: 'Kitchen Kiosk',
       haPinnedEntities: ['light.kitchen_light', 'switch.kitchen_cabinet_light'],
+      haControlOrder: ['light.kitchen_light', 'light.kitchen_island_light'],
+      sonosFavoriteOrder: ['BassDrive', 'Jazz', 'Groove Salad'],
     });
     assert.equal(saveKitchen.statusCode, 200);
     const saveKitchenBody = saveKitchen.body as {
@@ -1142,6 +1144,8 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
         selectedRoom: string;
         deviceName: string;
         haPinnedEntities: string[];
+        haControlOrder: string[];
+        sonosFavoriteOrder: string[];
       };
     };
     assert.equal(saveKitchenBody.ok, true);
@@ -1153,6 +1157,11 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       'light.kitchen_light',
       'switch.kitchen_cabinet_light',
     ]);
+    assert.deepEqual(saveKitchenBody.prefs.haControlOrder, [
+      'light.kitchen_light',
+      'light.kitchen_island_light',
+    ]);
+    assert.deepEqual(saveKitchenBody.prefs.sonosFavoriteOrder, ['BassDrive', 'Jazz', 'Groove Salad']);
 
     const saveIpad = await sendHttp(port, 'PUT', '/api/device-settings', {
       deviceId: 'living-ipad',
@@ -1173,6 +1182,8 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
         deviceName: string;
         widgets: Array<{ id: string }>;
         haPinnedEntities: string[];
+        haControlOrder: string[];
+        sonosFavoriteOrder: string[];
       };
     };
     assert.equal(kitchenCookieBody.deviceId, 'kitchen-wall');
@@ -1182,6 +1193,11 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       'light.kitchen_light',
       'switch.kitchen_cabinet_light',
     ]);
+    assert.deepEqual(kitchenCookieBody.prefs.haControlOrder, [
+      'light.kitchen_light',
+      'light.kitchen_island_light',
+    ]);
+    assert.deepEqual(kitchenCookieBody.prefs.sonosFavoriteOrder, ['BassDrive', 'Jazz', 'Groove Salad']);
 
     // Separate device remains isolated
     const ipadRes = await sendHttp(port, 'GET', '/api/device-settings?device=living-ipad');
@@ -1203,6 +1219,16 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       haPinnedEntities: 'light.kitchen_light',
     });
     assert.equal(invalidPinsRes.statusCode, 400);
+
+    const invalidHaOrderRes = await sendHttp(port, 'PUT', '/api/device-settings?device=kitchen-wall', {
+      haControlOrder: 'light.kitchen_light',
+    });
+    assert.equal(invalidHaOrderRes.statusCode, 400);
+
+    const invalidSonosOrderRes = await sendHttp(port, 'PUT', '/api/device-settings?device=kitchen-wall', {
+      sonosFavoriteOrder: 'Jazz',
+    });
+    assert.equal(invalidSonosOrderRes.statusCode, 400);
 
     // Deleting one device leaves the other intact
     const delKitchen = await sendHttp(port, 'DELETE', '/api/device-settings?device=kitchen-wall');

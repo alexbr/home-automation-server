@@ -228,6 +228,14 @@ export function createIndexRouter(dashboardSettings?: DashboardSettingsHelper): 
       res.status(400).json({ error: 'haPinnedEntities must be an array' });
       return;
     }
+    if (body.haControlOrder !== undefined && !Array.isArray(body.haControlOrder)) {
+      res.status(400).json({ error: 'haControlOrder must be an array' });
+      return;
+    }
+    if (body.sonosFavoriteOrder !== undefined && !Array.isArray(body.sonosFavoriteOrder)) {
+      res.status(400).json({ error: 'sonosFavoriteOrder must be an array' });
+      return;
+    }
 
     if (!settingsStore || !settingsStore.isAvailable()) {
       res.status(503).json({
@@ -244,6 +252,12 @@ export function createIndexRouter(dashboardSettings?: DashboardSettingsHelper): 
       deviceName: typeof body.deviceName === 'string' ? body.deviceName : undefined,
       haPinnedEntities: Array.isArray(body.haPinnedEntities)
         ? body.haPinnedEntities.filter((v): v is string => typeof v === 'string')
+        : undefined,
+      haControlOrder: Array.isArray(body.haControlOrder)
+        ? body.haControlOrder.filter((v): v is string => typeof v === 'string')
+        : undefined,
+      sonosFavoriteOrder: Array.isArray(body.sonosFavoriteOrder)
+        ? body.sonosFavoriteOrder.filter((v): v is string => typeof v === 'string')
         : undefined,
     };
 
