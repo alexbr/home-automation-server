@@ -13,6 +13,8 @@ export interface DeviceDashboardPrefs {
   haPinnedEntities?: string[];
   haControlOrder?: string[];
   sonosFavoriteOrder?: string[];
+  haHiddenSensors?: string[];
+  haSensorOrder?: string[];
   updatedAt?: string;
 }
 
@@ -170,6 +172,12 @@ export class DashboardSettingsHelper {
     if (Array.isArray(parsed.sonosFavoriteOrder)) {
       prefs.sonosFavoriteOrder = sanitizeStringList(parsed.sonosFavoriteOrder);
     }
+    if (Array.isArray(parsed.haHiddenSensors)) {
+      prefs.haHiddenSensors = sanitizeEntityIds(parsed.haHiddenSensors);
+    }
+    if (Array.isArray(parsed.haSensorOrder)) {
+      prefs.haSensorOrder = sanitizeEntityIds(parsed.haSensorOrder);
+    }
     if (typeof parsed.selectedRoom === 'string' && parsed.selectedRoom.trim()) {
       prefs.selectedRoom = parsed.selectedRoom;
     }
@@ -229,6 +237,12 @@ export class DashboardSettingsHelper {
     }
     if (Array.isArray(prefs.sonosFavoriteOrder)) {
       sanitized.sonosFavoriteOrder = sanitizeStringList(prefs.sonosFavoriteOrder);
+    }
+    if (Array.isArray(prefs.haHiddenSensors)) {
+      sanitized.haHiddenSensors = sanitizeEntityIds(prefs.haHiddenSensors);
+    }
+    if (Array.isArray(prefs.haSensorOrder)) {
+      sanitized.haSensorOrder = sanitizeEntityIds(prefs.haSensorOrder);
     }
 
     const settingsJson = JSON.stringify(sanitized);

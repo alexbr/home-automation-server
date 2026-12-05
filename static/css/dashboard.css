@@ -1010,6 +1010,57 @@ a:focus-visible {
   gap: 8px;
 }
 
+.sensor-tile.is-draggable {
+  cursor: grab;
+}
+
+.ha-sensor-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ha-sensor-editor-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ha-sensor-editor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ha-sensor-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ha-sensor-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.ha-sensor-edit-row .plug-meta {
+  flex: 1;
+}
+
+.ha-sensor-edit-row.is-hidden-sensor {
+  opacity: 0.58;
+}
+
 .ha-control-item .plug-meta,
 .ha-fav-order-row .plug-meta {
   flex: 1;

@@ -15,6 +15,8 @@ const ROOM_STORAGE_KEY = 'home-automation-selected-room-v1';
 const HA_PINNED_STORAGE_KEY = 'home-automation-ha-pinned-v1';
 const HA_CONTROL_ORDER_STORAGE_KEY = 'home-automation-ha-order-v1';
 const SONOS_FAV_ORDER_STORAGE_KEY = 'home-automation-sonos-fav-order-v1';
+const HA_HIDDEN_SENSORS_STORAGE_KEY = 'home-automation-ha-hidden-sensors-v1';
+const HA_SENSOR_ORDER_STORAGE_KEY = 'home-automation-ha-sensor-order-v1';
 
 function loadSavedStringList(prefsValue, storageKey) {
   if (Array.isArray(prefsValue)) {
@@ -204,6 +206,14 @@ function initDashboard() {
     deviceInfo.prefs?.sonosFavoriteOrder,
     SONOS_FAV_ORDER_STORAGE_KEY
   );
+  let haHiddenSensors = loadSavedStringList(
+    deviceInfo.prefs?.haHiddenSensors,
+    HA_HIDDEN_SENSORS_STORAGE_KEY
+  );
+  let haSensorOrder = loadSavedStringList(
+    deviceInfo.prefs?.haSensorOrder,
+    HA_SENSOR_ORDER_STORAGE_KEY
+  );
   let persistTimer = null;
 
   if (deviceStorageBadge) {
@@ -237,6 +247,8 @@ function initDashboard() {
         haPinnedEntities,
         haControlOrder,
         sonosFavoriteOrder,
+        haHiddenSensors,
+        haSensorOrder,
       },
       deviceInfo.id
     );
@@ -377,6 +389,48 @@ function initDashboard() {
     saveLocalStringList(SONOS_FAV_ORDER_STORAGE_KEY, sonosFavoriteOrder);
     scheduleDeviceSettingsSave();
     events.dispatchEvent(new CustomEvent('sonos-order-changed'));
+  }
+
+  function getHiddenHaSensors() {
+    return [...haHiddenSensors];
+  }
+
+  function toggleHiddenHaSensor(entityId) {
+    if (typeof entityId !== 'string' || !entityId) {
+      return false;
+    }
+    const idx = haHiddenSensors.indexOf(entityId);
+    const nowHidden = idx === -1;
+    if (nowHidden) {
+      haHiddenSensors.push(entityId);
+    } else {
+      haHiddenSensors.splice(idx, 1);
+    }
+    saveLocalStringList(HA_HIDDEN_SENSORS_STORAGE_KEY, haHiddenSensors);
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('ha-sensors-changed', { detail: { entityId, hidden: nowHidden } }));
+    return nowHidden;
+  }
+
+  function showAllHaSensors() {
+    if (haHiddenSensors.length === 0) {
+      return;
+    }
+    haHiddenSensors = [];
+    saveLocalStringList(HA_HIDDEN_SENSORS_STORAGE_KEY, haHiddenSensors);
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('ha-sensors-changed'));
+  }
+
+  function getHaSensorOrder() {
+    return [...haSensorOrder];
+  }
+
+  function reorderHaSensor(fromId, toId, placeAfter, visibleIds) {
+    haSensorOrder = reorderIdList(haSensorOrder, visibleIds, fromId, toId, placeAfter);
+    saveLocalStringList(HA_SENSOR_ORDER_STORAGE_KEY, haSensorOrder);
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('ha-sensors-changed'));
   }
 
   const HA_WIDGET_IDS = ['ha-favorites', 'ha-controls', 'ha-scenes', 'ha-climate'];
@@ -686,6 +740,11 @@ function initDashboard() {
     reorderHaControl,
     getSonosFavoriteOrder,
     reorderSonosFavorite,
+    getHiddenHaSensors,
+    toggleHiddenHaSensor,
+    showAllHaSensors,
+    getHaSensorOrder,
+    reorderHaSensor,
     refreshAll,
   };
 
@@ -1015,6 +1074,8 @@ function initDashboard() {
     haPinnedEntities = [];
     haControlOrder = [];
     sonosFavoriteOrder = [];
+    haHiddenSensors = [];
+    haSensorOrder = [];
     if (deviceNameInput) {
       deviceNameInput.value = '';
     }
@@ -1023,12 +1084,15 @@ function initDashboard() {
       localStorage.removeItem(HA_PINNED_STORAGE_KEY);
       localStorage.removeItem(HA_CONTROL_ORDER_STORAGE_KEY);
       localStorage.removeItem(SONOS_FAV_ORDER_STORAGE_KEY);
+      localStorage.removeItem(HA_HIDDEN_SENSORS_STORAGE_KEY);
+      localStorage.removeItem(HA_SENSOR_ORDER_STORAGE_KEY);
     } catch {
       // Ignore
     }
     events.dispatchEvent(new CustomEvent('ha-pins-changed'));
     events.dispatchEvent(new CustomEvent('ha-order-changed'));
     events.dispatchEvent(new CustomEvent('sonos-order-changed'));
+    events.dispatchEvent(new CustomEvent('ha-sensors-changed'));
     if (isMysqlStorage) {
       try {
         await api.dashboard.resetDeviceSettings(deviceInfo.id);
@@ -1037,40 +1101,7 @@ function initDashboard() {
       }
     }
     renderCustomizeList();
-    function reorderLayoutWidget(fromId, toId, placeAfter) {
-    const newOrder = reorderIdList(
-      layout.map((w) => w.id),
-      layout.map((w) => w.id),
-      fromId,
-      toId,
-      placeAfter
-    );
-    const byId = new Map(layout.map((w) => [w.id, w]));
-    layout = newOrder.map((id) => byId.get(id)).filter(Boolean);
-    saveLayout(layout);
-    renderCustomizeList();
     mountGrid();
-  }
-
-  enableDragReorder(gridEl, {
-    itemSelector: '.widget-card[data-drag-id]',
-    handleSelector: '.widget-header',
-    ignoreSelector: 'button, input, select, a, .volume-slider',
-    orientation: 'grid',
-    getId: (el) => el.dataset.dragId,
-    onReorder: reorderLayoutWidget,
-  });
-
-  enableDragReorder(customizeList, {
-    itemSelector: '.customize-item[data-drag-id]',
-    handleSelector: '.customize-item',
-    ignoreSelector: 'button, input, select',
-    orientation: 'vertical',
-    getId: (el) => el.dataset.dragId,
-    onReorder: reorderLayoutWidget,
-  });
-
-  mountGrid();
     notify('Dashboard layout reset to defaults', 'success');
   });
 

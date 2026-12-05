@@ -236,6 +236,14 @@ export function createIndexRouter(dashboardSettings?: DashboardSettingsHelper): 
       res.status(400).json({ error: 'sonosFavoriteOrder must be an array' });
       return;
     }
+    if (body.haHiddenSensors !== undefined && !Array.isArray(body.haHiddenSensors)) {
+      res.status(400).json({ error: 'haHiddenSensors must be an array' });
+      return;
+    }
+    if (body.haSensorOrder !== undefined && !Array.isArray(body.haSensorOrder)) {
+      res.status(400).json({ error: 'haSensorOrder must be an array' });
+      return;
+    }
 
     if (!settingsStore || !settingsStore.isAvailable()) {
       res.status(503).json({
@@ -258,6 +266,12 @@ export function createIndexRouter(dashboardSettings?: DashboardSettingsHelper): 
         : undefined,
       sonosFavoriteOrder: Array.isArray(body.sonosFavoriteOrder)
         ? body.sonosFavoriteOrder.filter((v): v is string => typeof v === 'string')
+        : undefined,
+      haHiddenSensors: Array.isArray(body.haHiddenSensors)
+        ? body.haHiddenSensors.filter((v): v is string => typeof v === 'string')
+        : undefined,
+      haSensorOrder: Array.isArray(body.haSensorOrder)
+        ? body.haSensorOrder.filter((v): v is string => typeof v === 'string')
         : undefined,
     };
 
