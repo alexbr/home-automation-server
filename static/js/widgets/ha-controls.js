@@ -1,4 +1,11 @@
-const CONTROL_DOMAINS = new Set(['light', 'switch', 'fan', 'input_boolean', 'lock', 'cover']);
+import {
+  CONTROL_DOMAINS,
+  compareByName,
+  isActiveControl,
+  isPrimaryControl,
+  matchesSearch,
+  supportsBrightness,
+} from './ha-utils.js';
 
 export const haControlsWidget = {
   id: 'ha-controls',
@@ -7,6 +14,8 @@ export const haControlsWidget = {
 
   mount(container, ctx) {
     let filterText = '';
+    const initialPins = ctx.getPinnedHaEntities?.() || [];
+    let activeTab = initialPins.length > 0 ? 'pinned' : 'lights';
     const unlockPending = new Map();
     let brightnessTimer = null;
     let isDraggingBrightness = false;
@@ -31,6 +40,10 @@ export const haControlsWidget = {
 
     header.append(titleGroup, refreshBtn);
 
+    const tabsRow = document.createElement('div');
+    tabsRow.className = 'ha-filter-tabs';
+    tabsRow.hidden = true;
+
     const filterRow = document.createElement('div');
     filterRow.className = 'filter-row';
     filterRow.hidden = true;
@@ -45,9 +58,9 @@ export const haControlsWidget = {
     filterRow.appendChild(filterInput);
 
     const listEl = document.createElement('div');
-    listEl.className = 'plug-list';
+    listEl.className = 'ha-controls-list';
 
-    container.append(header, filterRow, listEl);
+    container.append(header, tabsRow, filterRow, listEl);
 
     const invoke = async (domain, service, payload, label) => {
       try {
@@ -60,15 +73,24 @@ export const haControlsWidget = {
       }
     };
 
-    function supportsBrightness(entity) {
-      const modes = entity.attributes?.supported_color_modes;
-      if (Array.isArray(modes)) {
-        return modes.some((m) => m !== 'onoff');
-      }
-      return entity.attributes?.brightness !== undefined;
+    function createPinButton(entity, isPinned) {
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = `btn btn-sm ha-pin-btn ${isPinned ? 'is-pinned' : ''}`;
+      pinBtn.textContent = isPinned ? '★' : '☆';
+      pinBtn.setAttribute('aria-pressed', String(isPinned));
+      pinBtn.setAttribute(
+        'aria-label',
+        `${isPinned ? 'Unpin' : 'Pin'} ${entity.friendly_name || entity.entity_id}`
+      );
+      pinBtn.title = isPinned ? 'Unpin from this device' : 'Pin to this device';
+      pinBtn.addEventListener('click', () => {
+        ctx.togglePinnedHaEntity?.(entity.entity_id);
+      });
+      return pinBtn;
     }
 
-    function renderEntityRow(entity) {
+    function renderEntityRow(entity, isPinned) {
       const row = document.createElement('div');
       row.className = 'ha-control-item';
 
@@ -84,6 +106,10 @@ export const haControlsWidget = {
       subEl.className = 'plug-host';
       subEl.textContent = `${entity.domain} · ${entity.state}`;
       meta.append(nameEl, subEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'ha-control-actions';
+      const pinBtn = createPinButton(entity, isPinned);
 
       if (entity.domain === 'lock') {
         const isLocked = entity.state === 'locked';
@@ -113,7 +139,8 @@ export const haControlsWidget = {
             `${entity.friendly_name}: ${isLocked ? 'Unlocking' : 'Locking'}`
           );
         });
-        top.append(meta, btn);
+        actions.append(pinBtn, btn);
+        top.append(meta, actions);
         row.appendChild(top);
         return row;
       }
@@ -132,11 +159,17 @@ export const haControlsWidget = {
           btn.textContent = action.label;
           btn.addEventListener('click', () => {
             btn.disabled = true;
-            invoke('cover', action.svc, { entity_id: entity.entity_id }, `${entity.friendly_name}: ${action.label}`);
+            invoke(
+              'cover',
+              action.svc,
+              { entity_id: entity.entity_id },
+              `${entity.friendly_name}: ${action.label}`
+            );
           });
           controls.appendChild(btn);
         }
-        top.append(meta, controls);
+        actions.append(pinBtn, controls);
+        top.append(meta, actions);
         row.appendChild(top);
         return row;
       }
@@ -159,12 +192,15 @@ export const haControlsWidget = {
         );
       });
 
-      top.append(meta, toggleBtn);
+      actions.append(pinBtn, toggleBtn);
+      top.append(meta, actions);
       row.appendChild(top);
 
       if (entity.domain === 'light' && isOn && supportsBrightness(entity)) {
         const rawBrightness = Number(entity.attributes?.brightness);
-        const initialPct = Number.isFinite(rawBrightness) ? Math.max(1, Math.round((rawBrightness / 255) * 100)) : 100;
+        const initialPct = Number.isFinite(rawBrightness)
+          ? Math.max(1, Math.round((rawBrightness / 255) * 100))
+          : 100;
 
         const sliderRow = document.createElement('div');
         sliderRow.className = 'ha-light-slider-row';
@@ -182,7 +218,10 @@ export const haControlsWidget = {
         slider.setAttribute('aria-label', `${entity.friendly_name} brightness`);
 
         const sendBrightness = (pct) => {
-          invoke('light', 'turn_on', { entity_id: entity.entity_id, brightness_pct: Number(pct) });
+          invoke('light', 'turn_on', {
+            entity_id: entity.entity_id,
+            brightness_pct: Number(pct),
+          });
         };
 
         slider.addEventListener('pointerdown', () => {
@@ -230,6 +269,7 @@ export const haControlsWidget = {
 
       if (!configured) {
         countBadge.textContent = '0';
+        tabsRow.hidden = true;
         filterRow.hidden = true;
         listEl.replaceChildren();
         const empty = document.createElement('div');
@@ -241,6 +281,7 @@ export const haControlsWidget = {
 
       if (error && !loaded) {
         countBadge.textContent = 'Offline';
+        tabsRow.hidden = true;
         filterRow.hidden = true;
         listEl.replaceChildren();
         const empty = document.createElement('div');
@@ -251,18 +292,50 @@ export const haControlsWidget = {
       }
 
       const controls = entities.filter((e) => CONTROL_DOMAINS.has(e.domain));
-      countBadge.textContent = String(controls.length);
+      const pinnedSet = new Set(ctx.getPinnedHaEntities?.() || []);
+
+      const pinnedList = controls.filter((e) => pinnedSet.has(e.entity_id));
+      const lightsList = controls.filter(isPrimaryControl);
+      const activeList = controls.filter(isActiveControl);
+
+      const tabGroups = {
+        pinned: pinnedList,
+        lights: lightsList,
+        on: activeList,
+        all: controls,
+      };
+
+      const tabDefs = [
+        { id: 'pinned', label: 'Pinned', count: pinnedList.length },
+        { id: 'lights', label: 'Lights & Fans', count: lightsList.length },
+        { id: 'on', label: 'On Now', count: activeList.length },
+        { id: 'all', label: 'All', count: controls.length },
+      ];
+
+      tabsRow.replaceChildren();
+      tabsRow.hidden = controls.length === 0;
+      for (const tab of tabDefs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `btn btn-sm ha-tab-btn ${activeTab === tab.id ? 'is-active' : ''}`;
+        btn.textContent = `${tab.label} (${tab.count})`;
+        btn.setAttribute('aria-pressed', String(activeTab === tab.id));
+        btn.addEventListener('click', () => {
+          activeTab = tab.id;
+          render();
+        });
+        tabsRow.appendChild(btn);
+      }
+
       filterRow.hidden = controls.length <= 6;
 
-      const filtered = controls.filter((e) => {
-        if (!filterText) {
-          return true;
-        }
-        return (
-          e.friendly_name.toLowerCase().includes(filterText)
-          || e.entity_id.toLowerCase().includes(filterText)
-        );
-      });
+      const scoped = tabGroups[activeTab] || controls;
+      const filtered = scoped.filter((e) => matchesSearch(e, filterText)).sort(compareByName);
+
+      countBadge.textContent =
+        filtered.length === controls.length
+          ? String(controls.length)
+          : `${filtered.length}/${controls.length}`;
 
       listEl.replaceChildren();
 
@@ -277,18 +350,43 @@ export const haControlsWidget = {
       if (filtered.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'empty-state';
-        empty.textContent = filterText ? 'No matching controls.' : 'No lights or switches found.';
+        if (filterText) {
+          const allMatches = controls.filter((e) => matchesSearch(e, filterText));
+          if (activeTab !== 'all' && allMatches.length > 0) {
+            const msg = document.createElement('div');
+            msg.textContent = `No matches in this tab (${allMatches.length} in All).`;
+            const showAllBtn = document.createElement('button');
+            showAllBtn.type = 'button';
+            showAllBtn.className = 'btn btn-sm btn-secondary ha-show-all-btn';
+            showAllBtn.textContent = `Show ${allMatches.length} match${allMatches.length === 1 ? '' : 'es'} in All`;
+            showAllBtn.addEventListener('click', () => {
+              activeTab = 'all';
+              render();
+            });
+            empty.append(msg, showAllBtn);
+          } else {
+            empty.textContent = 'No matching controls.';
+          }
+        } else if (activeTab === 'pinned') {
+          empty.textContent =
+            'No pinned controls on this device yet. Tap ☆ on any item in Lights & Fans or All to pin it.';
+        } else if (activeTab === 'on') {
+          empty.textContent = 'No lights, fans, or switches are currently on.';
+        } else {
+          empty.textContent = 'No lights or switches found.';
+        }
         listEl.appendChild(empty);
         return;
       }
 
       for (const entity of filtered) {
-        listEl.appendChild(renderEntityRow(entity));
+        listEl.appendChild(renderEntityRow(entity, pinnedSet.has(entity.entity_id)));
       }
     }
 
     const onUpdated = () => render();
     ctx.events.addEventListener('ha-updated', onUpdated);
+    ctx.events.addEventListener('ha-pins-changed', onUpdated);
     render();
 
     return {
@@ -297,6 +395,7 @@ export const haControlsWidget = {
       },
       destroy() {
         ctx.events.removeEventListener('ha-updated', onUpdated);
+        ctx.events.removeEventListener('ha-pins-changed', onUpdated);
         if (brightnessTimer) {
           clearTimeout(brightnessTimer);
         }

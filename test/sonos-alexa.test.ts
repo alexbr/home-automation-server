@@ -696,6 +696,7 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     assert.ok(body.systems.hs100.basePath.endsWith('/hs100'));
     assert.equal(body.systems.hs100.enabled, true);
     assert.ok(body.dashboard.widgets.some((w) => w.id === 'sonos-player'));
+    assert.ok(body.dashboard.widgets.some((w) => w.id === 'ha-favorites'));
     assert.ok(body.dashboard.widgets.some((w) => w.id === 'hs100'));
     assert.equal(body.dashboard.pinnedFavorites.length, 7);
     assert.equal(body.dashboard.pinnedFavorites[0], 'Jazz');
@@ -1123,19 +1124,29 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       ],
       selectedRoom: 'Kitchen',
       deviceName: 'Kitchen Kiosk',
+      haPinnedEntities: ['light.kitchen_light', 'switch.kitchen_cabinet_light'],
     });
     assert.equal(saveKitchen.statusCode, 200);
     const saveKitchenBody = saveKitchen.body as {
       ok: boolean;
       deviceId: string;
       storage: string;
-      prefs: { widgets: Array<{ id: string; enabled: boolean; wide: boolean }>; selectedRoom: string; deviceName: string };
+      prefs: {
+        widgets: Array<{ id: string; enabled: boolean; wide: boolean }>;
+        selectedRoom: string;
+        deviceName: string;
+        haPinnedEntities: string[];
+      };
     };
     assert.equal(saveKitchenBody.ok, true);
     assert.equal(saveKitchenBody.deviceId, 'kitchen-wall');
     assert.equal(saveKitchenBody.storage, 'mysql');
     assert.equal(saveKitchenBody.prefs.selectedRoom, 'Kitchen');
     assert.equal(saveKitchenBody.prefs.deviceName, 'Kitchen Kiosk');
+    assert.deepEqual(saveKitchenBody.prefs.haPinnedEntities, [
+      'light.kitchen_light',
+      'switch.kitchen_cabinet_light',
+    ]);
 
     const saveIpad = await sendHttp(port, 'PUT', '/api/device-settings', {
       deviceId: 'living-ipad',
@@ -1151,11 +1162,20 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     assert.equal(kitchenFromCookie.statusCode, 200);
     const kitchenCookieBody = kitchenFromCookie.body as {
       deviceId: string;
-      prefs: { selectedRoom: string; deviceName: string; widgets: Array<{ id: string }> };
+      prefs: {
+        selectedRoom: string;
+        deviceName: string;
+        widgets: Array<{ id: string }>;
+        haPinnedEntities: string[];
+      };
     };
     assert.equal(kitchenCookieBody.deviceId, 'kitchen-wall');
     assert.equal(kitchenCookieBody.prefs.selectedRoom, 'Kitchen');
     assert.equal(kitchenCookieBody.prefs.widgets[0].id, 'amp');
+    assert.deepEqual(kitchenCookieBody.prefs.haPinnedEntities, [
+      'light.kitchen_light',
+      'switch.kitchen_cabinet_light',
+    ]);
 
     // Separate device remains isolated
     const ipadRes = await sendHttp(port, 'GET', '/api/device-settings?device=living-ipad');
@@ -1172,6 +1192,11 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       widgets: 'not-an-array',
     });
     assert.equal(invalidPayloadRes.statusCode, 400);
+
+    const invalidPinsRes = await sendHttp(port, 'PUT', '/api/device-settings?device=kitchen-wall', {
+      haPinnedEntities: 'light.kitchen_light',
+    });
+    assert.equal(invalidPinsRes.statusCode, 400);
 
     // Deleting one device leaves the other intact
     const delKitchen = await sendHttp(port, 'DELETE', '/api/device-settings?device=kitchen-wall');

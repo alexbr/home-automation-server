@@ -4,12 +4,34 @@ import { DashboardWidgetPref } from '../types/index.js';
 import logger from './logger.js';
 
 const DEVICE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const HA_ENTITY_ID_REGEX = /^[a-z0-9_]{1,64}\.[a-z0-9_]{1,128}$/;
 
 export interface DeviceDashboardPrefs {
   widgets?: DashboardWidgetPref[];
   selectedRoom?: string;
   deviceName?: string;
+  haPinnedEntities?: string[];
   updatedAt?: string;
+}
+
+function sanitizeEntityIds(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const trimmed = item.trim();
+    if (!HA_ENTITY_ID_REGEX.test(trimmed) || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
 }
 
 interface DeviceSettingsRow extends RowDataPacket {
@@ -125,6 +147,9 @@ export class DashboardSettingsHelper {
           Boolean(item) && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'
       );
     }
+    if (Array.isArray(parsed.haPinnedEntities)) {
+      prefs.haPinnedEntities = sanitizeEntityIds(parsed.haPinnedEntities);
+    }
     if (typeof parsed.selectedRoom === 'string' && parsed.selectedRoom.trim()) {
       prefs.selectedRoom = parsed.selectedRoom;
     }
@@ -175,6 +200,9 @@ export class DashboardSettingsHelper {
         : undefined;
     if (cleanDeviceName) {
       sanitized.deviceName = cleanDeviceName;
+    }
+    if (Array.isArray(prefs.haPinnedEntities)) {
+      sanitized.haPinnedEntities = sanitizeEntityIds(prefs.haPinnedEntities);
     }
 
     const settingsJson = JSON.stringify(sanitized);

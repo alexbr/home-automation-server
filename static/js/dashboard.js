@@ -1,6 +1,7 @@
 import { createApiClients } from './api.js';
 import { sonosPlayerWidget } from './widgets/sonos-player.js';
 import { sonosLibraryWidget } from './widgets/sonos-library.js';
+import { haFavoritesWidget } from './widgets/ha-favorites.js';
 import { haControlsWidget } from './widgets/ha-controls.js';
 import { haScenesWidget } from './widgets/ha-scenes.js';
 import { haClimateWidget } from './widgets/ha-climate.js';
@@ -10,6 +11,7 @@ import { linksWidget } from './widgets/links.js';
 
 const LAYOUT_STORAGE_KEY = 'home-automation-dashboard-layout-v1';
 const ROOM_STORAGE_KEY = 'home-automation-selected-room-v1';
+const HA_PINNED_STORAGE_KEY = 'home-automation-ha-pinned-v1';
 
 /**
  * Modular widget registry. Future integrations (such as Home Assistant)
@@ -18,6 +20,7 @@ const ROOM_STORAGE_KEY = 'home-automation-selected-room-v1';
 const WIDGET_REGISTRY = [
   sonosPlayerWidget,
   sonosLibraryWidget,
+  haFavoritesWidget,
   haControlsWidget,
   haScenesWidget,
   haClimateWidget,
@@ -165,6 +168,18 @@ function initDashboard() {
   }
   let deviceName =
     typeof deviceInfo.prefs?.deviceName === 'string' ? deviceInfo.prefs.deviceName : '';
+  let haPinnedEntities = (() => {
+    if (Array.isArray(deviceInfo.prefs?.haPinnedEntities)) {
+      return [...deviceInfo.prefs.haPinnedEntities];
+    }
+    try {
+      const raw = localStorage.getItem(HA_PINNED_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  })();
   let persistTimer = null;
 
   if (deviceStorageBadge) {
@@ -195,6 +210,7 @@ function initDashboard() {
         widgets: layout,
         selectedRoom: selectedRoom || undefined,
         deviceName,
+        haPinnedEntities,
       },
       deviceInfo.id
     );
@@ -261,7 +277,51 @@ function initDashboard() {
     events.dispatchEvent(new CustomEvent('room-changed', { detail: { room } }));
   }
 
-  const HA_WIDGET_IDS = ['ha-controls', 'ha-scenes', 'ha-climate'];
+  function getPinnedHaEntities() {
+    return [...haPinnedEntities];
+  }
+
+  function togglePinnedHaEntity(entityId) {
+    if (typeof entityId !== 'string' || !entityId) {
+      return false;
+    }
+    const idx = haPinnedEntities.indexOf(entityId);
+    const nowPinned = idx === -1;
+    if (nowPinned) {
+      haPinnedEntities.push(entityId);
+    } else {
+      haPinnedEntities.splice(idx, 1);
+    }
+    try {
+      localStorage.setItem(HA_PINNED_STORAGE_KEY, JSON.stringify(haPinnedEntities));
+    } catch {
+      // Ignore storage errors
+    }
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('ha-pins-changed', { detail: { entityId, pinned: nowPinned } }));
+    return nowPinned;
+  }
+
+  function movePinnedHaEntity(entityId, delta) {
+    const idx = haPinnedEntities.indexOf(entityId);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= haPinnedEntities.length) {
+      return false;
+    }
+    const target = haPinnedEntities[nextIdx];
+    haPinnedEntities[nextIdx] = haPinnedEntities[idx];
+    haPinnedEntities[idx] = target;
+    try {
+      localStorage.setItem(HA_PINNED_STORAGE_KEY, JSON.stringify(haPinnedEntities));
+    } catch {
+      // Ignore storage errors
+    }
+    scheduleDeviceSettingsSave();
+    events.dispatchEvent(new CustomEvent('ha-pins-changed', { detail: { entityId } }));
+    return true;
+  }
+
+  const HA_WIDGET_IDS = ['ha-favorites', 'ha-controls', 'ha-scenes', 'ha-climate'];
   let haInFlight = null;
   let haNotifiedOffline = false;
 
@@ -340,6 +400,9 @@ function initDashboard() {
     setServerStatus,
     getSelectedRoom,
     setSelectedRoom,
+    getPinnedHaEntities,
+    togglePinnedHaEntity,
+    movePinnedHaEntity,
     refreshAll,
   };
 
@@ -510,14 +573,17 @@ function initDashboard() {
     }
     layout = getDefaultLayout(config.dashboard?.widgets);
     deviceName = '';
+    haPinnedEntities = [];
     if (deviceNameInput) {
       deviceNameInput.value = '';
     }
     try {
       localStorage.removeItem(LAYOUT_STORAGE_KEY);
+      localStorage.removeItem(HA_PINNED_STORAGE_KEY);
     } catch {
       // Ignore
     }
+    events.dispatchEvent(new CustomEvent('ha-pins-changed'));
     if (isMysqlStorage) {
       try {
         await api.dashboard.resetDeviceSettings(deviceInfo.id);

@@ -60,6 +60,7 @@ export function buildDashboardConfig() {
       widgets: settings.dashboard?.widgets ?? [
         { id: 'sonos-player', enabled: true, wide: true },
         { id: 'sonos-library', enabled: true, wide: true },
+        { id: 'ha-favorites', enabled: haConfigured, wide: false },
         { id: 'ha-controls', enabled: haConfigured, wide: false },
         { id: 'ha-scenes', enabled: haConfigured, wide: false },
         { id: 'ha-climate', enabled: haConfigured, wide: false },
@@ -223,6 +224,10 @@ export function createIndexRouter(dashboardSettings?: DashboardSettingsHelper): 
       res.status(400).json({ error: 'deviceName must be a string' });
       return;
     }
+    if (body.haPinnedEntities !== undefined && !Array.isArray(body.haPinnedEntities)) {
+      res.status(400).json({ error: 'haPinnedEntities must be an array' });
+      return;
+    }
 
     if (!settingsStore || !settingsStore.isAvailable()) {
       res.status(503).json({
@@ -237,6 +242,9 @@ export function createIndexRouter(dashboardSettings?: DashboardSettingsHelper): 
       widgets: sanitizeWidgets(body.widgets),
       selectedRoom: typeof body.selectedRoom === 'string' ? body.selectedRoom : undefined,
       deviceName: typeof body.deviceName === 'string' ? body.deviceName : undefined,
+      haPinnedEntities: Array.isArray(body.haPinnedEntities)
+        ? body.haPinnedEntities.filter((v): v is string => typeof v === 'string')
+        : undefined,
     };
 
     try {
