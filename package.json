@@ -13,6 +13,7 @@
     "dev": "tsc --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src test",
+    "prestart": "npm run build",
     "start": "node ./dist/bin/www.js",
     "pretest": "npm run build",
     "test": "node --test ./test/sonos-alexa.test.ts"
