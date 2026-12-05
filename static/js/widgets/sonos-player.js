@@ -5,20 +5,29 @@ function createMusicNoteSvg() {
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('class', 'album-art-fallback');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const ring = document.createElementNS(ns, 'circle');
+  ring.setAttribute('cx', '12');
+  ring.setAttribute('cy', '12');
+  ring.setAttribute('r', '9');
+  ring.setAttribute('opacity', '0.35');
 
   const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', 'M9 18V5l12-2v13');
+  path.setAttribute('d', 'M10 15V8l6-1.5V13.5');
   const c1 = document.createElementNS(ns, 'circle');
-  c1.setAttribute('cx', '6');
-  c1.setAttribute('cy', '18');
-  c1.setAttribute('r', '3');
+  c1.setAttribute('cx', '8.2');
+  c1.setAttribute('cy', '15.2');
+  c1.setAttribute('r', '2.1');
   const c2 = document.createElementNS(ns, 'circle');
-  c2.setAttribute('cx', '18');
-  c2.setAttribute('cy', '16');
-  c2.setAttribute('r', '3');
+  c2.setAttribute('cx', '14.2');
+  c2.setAttribute('cy', '13.7');
+  c2.setAttribute('r', '2.1');
 
-  svg.append(path, c1, c2);
+  svg.append(ring, path, c1, c2);
   return svg;
 }
 
@@ -66,16 +75,25 @@ export const sonosPlayerWidget = {
     const artFallback = createMusicNoteSvg();
     const artImg = document.createElement('img');
     artImg.className = 'album-art-img';
-    artImg.alt = 'Album Art';
+    artImg.alt = '';
     artImg.hidden = true;
-    artImg.addEventListener('error', () => {
+
+    const showArtPlaceholder = () => {
       artImg.hidden = true;
       artFallback.style.display = '';
-    });
-    artImg.addEventListener('load', () => {
-      artImg.hidden = false;
-      artFallback.style.display = 'none';
-    });
+    };
+
+    const showArtImage = () => {
+      if (artImg.naturalWidth > 0) {
+        artImg.hidden = false;
+        artFallback.style.display = 'none';
+      } else {
+        showArtPlaceholder();
+      }
+    };
+
+    artImg.addEventListener('error', showArtPlaceholder);
+    artImg.addEventListener('load', showArtImage);
     artWrap.append(artFallback, artImg);
 
     const metaEl = document.createElement('div');
@@ -423,13 +441,14 @@ export const sonosPlayerWidget = {
       const resolvedArt = ctx.api.sonos.artUrl(coord.roomName, rawArt);
       if (resolvedArt) {
         if (artImg.dataset.src !== resolvedArt) {
+          showArtPlaceholder();
           artImg.dataset.src = resolvedArt;
           artImg.src = resolvedArt;
         }
       } else {
+        artImg.removeAttribute('src');
         artImg.dataset.src = '';
-        artImg.hidden = true;
-        artFallback.style.display = '';
+        showArtPlaceholder();
       }
 
       playPauseBtn.textContent = isPlaying ? 'Pause' : 'Play';

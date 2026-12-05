@@ -157,6 +157,18 @@ export function createApiClients(config) {
 
     dashboard: {
       getConfig: () => requestJson(`${prefix}/api/config`),
+      getDeviceSettings: (deviceId) =>
+        requestJson(`${prefix}/api/device-settings${deviceId ? `?device=${enc(deviceId)}` : ''}`),
+      saveDeviceSettings: (prefs, deviceId) =>
+        requestJson(`${prefix}/api/device-settings${deviceId ? `?device=${enc(deviceId)}` : ''}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(prefs || {}),
+        }),
+      resetDeviceSettings: (deviceId) =>
+        requestJson(`${prefix}/api/device-settings${deviceId ? `?device=${enc(deviceId)}` : ''}`, {
+          method: 'DELETE',
+        }),
     },
   };
 }

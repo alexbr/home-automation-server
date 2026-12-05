@@ -1,3 +1,27 @@
+function createTilePlaceholderSvg() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M9 18V5l12-2v13');
+  const c1 = document.createElementNS(ns, 'circle');
+  c1.setAttribute('cx', '6');
+  c1.setAttribute('cy', '18');
+  c1.setAttribute('r', '3');
+  const c2 = document.createElementNS(ns, 'circle');
+  c2.setAttribute('cx', '18');
+  c2.setAttribute('cy', '16');
+  c2.setAttribute('r', '3');
+
+  svg.append(path, c1, c2);
+  return svg;
+}
+
 export const sonosLibraryWidget = {
   id: 'sonos-library',
   title: 'Sonos Favorites & Media',
@@ -214,14 +238,28 @@ export const sonosLibraryWidget = {
 
         const rawArt = typeof item === 'object' && item ? item.albumArtUri : '';
         const artSrc = ctx.api.sonos.artUrl(room, rawArt);
+        const placeholder = document.createElement('span');
+        placeholder.className = 'media-tile-thumb-placeholder';
+        placeholder.appendChild(createTilePlaceholderSvg());
+        row.appendChild(placeholder);
+
         if (artSrc) {
           const img = document.createElement('img');
           img.className = 'media-tile-thumb';
-          img.src = artSrc;
           img.alt = '';
+          img.hidden = true;
+          img.addEventListener('load', () => {
+            if (img.naturalWidth > 0) {
+              img.hidden = false;
+              placeholder.hidden = true;
+            } else {
+              img.remove();
+            }
+          });
           img.addEventListener('error', () => {
             img.remove();
           });
+          img.src = artSrc;
           row.appendChild(img);
         }
 

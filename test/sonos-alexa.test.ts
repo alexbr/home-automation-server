@@ -3,12 +3,13 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import type { Request, Response } from 'express';
 import type { Pool } from 'mysql2/promise';
 import SonosAlexa from '../dist/routes/sonos-alexa.js';
 import Sonos from '../dist/routes/sonos.js';
-import indexRouter from '../dist/routes/index.js';
+import { createIndexRouter } from '../dist/routes/index.js';
 import ampRouter from '../dist/routes/amp.js';
 import homeAssistantRouter from '../dist/routes/home-assistant.js';
 import settings from '../dist/settings.js';
@@ -16,6 +17,7 @@ import { checkAuth } from '../dist/lib/basic-auth.js';
 import { fetchJson, fetchText, HttpError } from '../dist/lib/helpers/http-fetch.js';
 import SonosAPI from '../dist/lib/sonos-api.js';
 import RoomServiceHelper from '../dist/lib/room-service-helper.js';
+import DashboardSettingsHelper from '../dist/lib/dashboard-settings-helper.js';
 import {
   fetchWithAuthRetry,
   getMusicService,
@@ -303,13 +305,72 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
   let port: number;
   let originalAuth: Settings['auth'];
 
+  interface MockDeviceRow {
+    device_id: string;
+    device_name: string | null;
+    settings_json: string;
+    updated_at: Date;
+  }
+
+  function createMockDeviceSettingsPool() {
+    const store = new Map<string, MockDeviceRow>();
+    const queries: string[] = [];
+
+    const mockPool = {
+      async query(sql: string, params: unknown[] = []) {
+        const normalized = sql.replace(/\s+/g, ' ').trim();
+        queries.push(normalized);
+
+        if (normalized.startsWith('CREATE TABLE IF NOT EXISTS dashboard_device_settings')) {
+          return [{ affectedRows: 0 }, []];
+        }
+        if (normalized.startsWith('SELECT device_id, device_name, settings_json, updated_at FROM dashboard_device_settings')) {
+          const deviceId = String(params[0] ?? '');
+          const row = store.get(deviceId);
+          return [row ? [row] : [], []];
+        }
+        if (normalized.startsWith('INSERT INTO dashboard_device_settings')) {
+          const deviceId = String(params[0] ?? '');
+          const deviceName = params[1] === null || params[1] === undefined ? null : String(params[1]);
+          const settingsJson = String(params[2] ?? '{}');
+          store.set(deviceId, {
+            device_id: deviceId,
+            device_name: deviceName,
+            settings_json: settingsJson,
+            updated_at: new Date(),
+          });
+          return [{ affectedRows: 1 }, []];
+        }
+        if (normalized.startsWith('DELETE FROM dashboard_device_settings')) {
+          const deviceId = String(params[0] ?? '');
+          const existed = store.delete(deviceId);
+          return [{ affectedRows: existed ? 1 : 0 }, []];
+        }
+        throw new Error(`Unexpected SQL query in mock pool: ${normalized}`);
+      },
+      async end() {
+        return undefined;
+      },
+    };
+
+    return {
+      pool: mockPool as unknown as Pool,
+      store,
+      queries,
+    };
+  }
+
+  let mockDeviceSettingsHelper: DashboardSettingsHelper;
+
   before(async () => {
     originalAuth = settings.auth;
     settings.auth = undefined;
     settings.validServices = ['spotify', 'apple', 'library'];
     settings.ampControl = [{ host: 'amp.local', room: 'Living Room' }];
+    mockDeviceSettingsHelper = new DashboardSettingsHelper(createMockDeviceSettingsPool().pool);
 
     const testApp = express();
+    testApp.use(cookieParser());
     const jsonParser = express.json();
     const urlencodedParser = express.urlencoded({ extended: false });
     testApp.use((req, res, next) => {
@@ -352,7 +413,7 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     testApp.use('/sonos', sonosRoute.getRouter());
     testApp.use('/amp', ampRouter);
     testApp.use('/ha', homeAssistantRouter);
-    testApp.use('/', indexRouter);
+    testApp.use('/', createIndexRouter(mockDeviceSettingsHelper));
 
     server = http.createServer(testApp);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -1013,6 +1074,151 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     } finally {
       settings.homeAssistant = prevHa;
       await new Promise<void>((resolve) => mockHaServer.close(() => resolve()));
+    }
+  });
+
+  it('DashboardSettingsHelper persists per-device prefs cleanly and creates table lazily', async () => {
+    const { pool, store, queries } = createMockDeviceSettingsPool();
+    const helper = new DashboardSettingsHelper(pool);
+
+    assert.equal(helper.isAvailable(), true);
+    assert.equal(await helper.getDevicePrefs('tablet-kitchen'), null);
+    assert.ok(queries.some((q) => q.startsWith('CREATE TABLE IF NOT EXISTS dashboard_device_settings')));
+
+    const saved = await helper.saveDevicePrefs('tablet-kitchen', {
+      widgets: [{ id: 'sonos-player', enabled: true, wide: false }],
+      selectedRoom: 'Kitchen',
+      deviceName: 'Kitchen Display',
+    });
+
+    assert.equal(saved.selectedRoom, 'Kitchen');
+    assert.equal(saved.deviceName, 'Kitchen Display');
+    assert.ok(store.has('tablet-kitchen'));
+
+    const loaded = await helper.getDevicePrefs('tablet-kitchen');
+    assert.deepEqual(loaded?.widgets, [{ id: 'sonos-player', enabled: true, wide: false }]);
+    assert.equal(loaded?.selectedRoom, 'Kitchen');
+    assert.equal(loaded?.deviceName, 'Kitchen Display');
+
+    await assert.rejects(() => helper.getDevicePrefs('../bad-id'), /Invalid device ID/);
+
+    assert.equal(await helper.deleteDevicePrefs('tablet-kitchen'), true);
+    assert.equal(await helper.deleteDevicePrefs('tablet-kitchen'), false);
+    assert.equal(await helper.getDevicePrefs('tablet-kitchen'), null);
+  });
+
+  it('/api/device-settings supports per-device CRUD, cookie identity, validation, and local fallback', async () => {
+    const kitchenInitial = await sendHttp(port, 'GET', '/api/device-settings?device=kitchen-wall');
+    assert.equal(kitchenInitial.statusCode, 200);
+    assert.deepEqual(kitchenInitial.body, {
+      deviceId: 'kitchen-wall',
+      storage: 'mysql',
+      prefs: null,
+    });
+
+    const saveKitchen = await sendHttp(port, 'PUT', '/api/device-settings?device=kitchen-wall', {
+      widgets: [
+        { id: 'amp', enabled: true, wide: true },
+        { id: 'hs100', enabled: false, wide: false },
+      ],
+      selectedRoom: 'Kitchen',
+      deviceName: 'Kitchen Kiosk',
+    });
+    assert.equal(saveKitchen.statusCode, 200);
+    const saveKitchenBody = saveKitchen.body as {
+      ok: boolean;
+      deviceId: string;
+      storage: string;
+      prefs: { widgets: Array<{ id: string; enabled: boolean; wide: boolean }>; selectedRoom: string; deviceName: string };
+    };
+    assert.equal(saveKitchenBody.ok, true);
+    assert.equal(saveKitchenBody.deviceId, 'kitchen-wall');
+    assert.equal(saveKitchenBody.storage, 'mysql');
+    assert.equal(saveKitchenBody.prefs.selectedRoom, 'Kitchen');
+    assert.equal(saveKitchenBody.prefs.deviceName, 'Kitchen Kiosk');
+
+    const saveIpad = await sendHttp(port, 'PUT', '/api/device-settings', {
+      deviceId: 'living-ipad',
+      widgets: [{ id: 'sonos-player', enabled: true, wide: true }],
+      selectedRoom: 'Living Room',
+    });
+    assert.equal(saveIpad.statusCode, 200);
+
+    // Cookie-identified lookup reads kitchen-wall without query parameter
+    const kitchenFromCookie = await sendHttp(port, 'GET', '/api/device-settings', undefined, {
+      Cookie: 'has_device_id=kitchen-wall',
+    });
+    assert.equal(kitchenFromCookie.statusCode, 200);
+    const kitchenCookieBody = kitchenFromCookie.body as {
+      deviceId: string;
+      prefs: { selectedRoom: string; deviceName: string; widgets: Array<{ id: string }> };
+    };
+    assert.equal(kitchenCookieBody.deviceId, 'kitchen-wall');
+    assert.equal(kitchenCookieBody.prefs.selectedRoom, 'Kitchen');
+    assert.equal(kitchenCookieBody.prefs.widgets[0].id, 'amp');
+
+    // Separate device remains isolated
+    const ipadRes = await sendHttp(port, 'GET', '/api/device-settings?device=living-ipad');
+    assert.equal(ipadRes.statusCode, 200);
+    const ipadBody = ipadRes.body as { prefs: { selectedRoom: string; deviceName?: string } };
+    assert.equal(ipadBody.prefs.selectedRoom, 'Living Room');
+    assert.equal(ipadBody.prefs.deviceName, undefined);
+
+    // Rejects invalid device IDs and invalid widget payloads
+    const invalidDeviceRes = await sendHttp(port, 'GET', '/api/device-settings?device=bad/id!');
+    assert.equal(invalidDeviceRes.statusCode, 400);
+
+    const invalidPayloadRes = await sendHttp(port, 'PUT', '/api/device-settings?device=kitchen-wall', {
+      widgets: 'not-an-array',
+    });
+    assert.equal(invalidPayloadRes.statusCode, 400);
+
+    // Deleting one device leaves the other intact
+    const delKitchen = await sendHttp(port, 'DELETE', '/api/device-settings?device=kitchen-wall');
+    assert.equal(delKitchen.statusCode, 200);
+    assert.deepEqual(delKitchen.body, {
+      ok: true,
+      deviceId: 'kitchen-wall',
+      storage: 'mysql',
+      deleted: true,
+    });
+
+    const kitchenAfterDelete = await sendHttp(port, 'GET', '/api/device-settings?device=kitchen-wall');
+    assert.equal((kitchenAfterDelete.body as { prefs: unknown }).prefs, null);
+
+    const ipadAfterKitchenDelete = await sendHttp(port, 'GET', '/api/device-settings?device=living-ipad');
+    assert.equal((ipadAfterKitchenDelete.body as { prefs: { selectedRoom: string } }).prefs.selectedRoom, 'Living Room');
+
+    // Graceful local fallback when MySQL is unconfigured
+    const origDb = settings.db;
+    settings.db = undefined;
+    try {
+      const noDbHelper = new DashboardSettingsHelper();
+      assert.equal(noDbHelper.isAvailable(), false);
+      const localApp = express();
+      localApp.use(cookieParser());
+      localApp.use(express.json());
+      localApp.use('/', createIndexRouter(noDbHelper));
+      const localServer = http.createServer(localApp);
+      await new Promise<void>((resolve) => localServer.listen(0, '127.0.0.1', resolve));
+      try {
+        const localPort = (localServer.address() as AddressInfo).port;
+        const localGet = await sendHttp(localPort, 'GET', '/api/device-settings?device=fallback-dev');
+        assert.equal(localGet.statusCode, 200);
+        assert.deepEqual(localGet.body, {
+          deviceId: 'fallback-dev',
+          storage: 'local',
+          prefs: null,
+        });
+        const localPut = await sendHttp(localPort, 'PUT', '/api/device-settings?device=fallback-dev', {
+          selectedRoom: 'Office',
+        });
+        assert.equal(localPut.statusCode, 503);
+      } finally {
+        await new Promise<void>((resolve) => localServer.close(() => resolve()));
+      }
+    } finally {
+      settings.db = origDb;
     }
   });
 });

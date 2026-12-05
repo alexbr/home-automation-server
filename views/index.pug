@@ -41,6 +41,11 @@ block content
           'Star Lord',
           'White Noise'
         ]
+      },
+      device: {
+        id: null,
+        storage: 'local',
+        prefs: null
       }
     };
     var serializedConfig = JSON.stringify(safeConfig).replace(/</g, '\\u003c');
@@ -60,10 +65,18 @@ block content
       div.customize-header
         div
           h2 Customize Dashboard
-          p.customize-hint Toggle, reorder, or resize system cards. Changes save on this device. Disable Smart Plugs (HS100) once moved into Home Assistant.
+          p.customize-hint Toggle, reorder, or resize system cards. Changes save per device (use ?device=name for named kiosks).
         div.customize-header-actions
           button#btn-reset-layout.btn.btn-secondary(type='button') Reset Layout
           button#btn-close-customize.btn.btn-primary(type='button') Done
+      div.customize-device-bar
+        div.customize-device-meta
+          span#device-storage-badge.customize-device-badge Local Browser
+          span.customize-device-label Device:
+          code#device-id-display.device-id-code —
+        div.customize-device-name-group
+          input#device-name-input.customize-device-input(type='text', maxlength='64', placeholder='Device label (e.g. Kitchen Tablet)', aria-label='Device label')
+          button#btn-save-device-name.btn.btn-sm.btn-secondary(type='button') Save Name
       ul#customize-list.customize-list
 
     main#dashboard-grid.dashboard-grid

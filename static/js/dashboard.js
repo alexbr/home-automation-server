@@ -76,40 +76,49 @@ function getDefaultLayout(serverWidgets) {
   return ordered;
 }
 
-function loadLayout(serverWidgets) {
+function mergeSavedWidgets(saved, serverWidgets) {
+  const defaults = getDefaultLayout(serverWidgets);
+  if (!Array.isArray(saved)) {
+    return defaults;
+  }
+
+  const merged = [];
+  for (const item of saved) {
+    if (item && typeof item.id === 'string' && WIDGET_REGISTRY.some((r) => r.id === item.id)) {
+      merged.push({
+        id: item.id,
+        enabled: item.enabled !== false,
+        wide: Boolean(item.wide),
+      });
+    }
+  }
+  for (const def of defaults) {
+    if (!merged.some((m) => m.id === def.id)) {
+      merged.push(def);
+    }
+  }
+  return merged;
+}
+
+function loadLayout(config) {
+  const serverWidgets = config.dashboard?.widgets;
+  const serverSavedWidgets = config.device?.prefs?.widgets;
+  if (Array.isArray(serverSavedWidgets) && serverSavedWidgets.length > 0) {
+    return mergeSavedWidgets(serverSavedWidgets, serverWidgets);
+  }
   const defaults = getDefaultLayout(serverWidgets);
   try {
     const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
     if (!raw) {
       return defaults;
     }
-    const saved = JSON.parse(raw);
-    if (!Array.isArray(saved)) {
-      return defaults;
-    }
-
-    const merged = [];
-    for (const item of saved) {
-      if (item && typeof item.id === 'string' && WIDGET_REGISTRY.some((r) => r.id === item.id)) {
-        merged.push({
-          id: item.id,
-          enabled: item.enabled !== false,
-          wide: Boolean(item.wide),
-        });
-      }
-    }
-    for (const def of defaults) {
-      if (!merged.some((m) => m.id === def.id)) {
-        merged.push(def);
-      }
-    }
-    return merged;
+    return mergeSavedWidgets(JSON.parse(raw), serverWidgets);
   } catch {
     return defaults;
   }
 }
 
-function saveLayout(layout) {
+function saveLocalLayout(layout) {
   try {
     localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
   } catch {
@@ -134,13 +143,82 @@ function initDashboard() {
   const btnPauseAll = document.getElementById('btn-pause-all');
   const btnResumeAll = document.getElementById('btn-resume-all');
   const btnRefreshAll = document.getElementById('btn-refresh-all');
+  const deviceStorageBadge = document.getElementById('device-storage-badge');
+  const deviceIdDisplay = document.getElementById('device-id-display');
+  const deviceNameInput = document.getElementById('device-name-input');
+  const btnSaveDeviceName = document.getElementById('btn-save-device-name');
 
-  let layout = loadLayout(config.dashboard?.widgets);
+  const deviceInfo = config.device || { id: null, storage: 'local', prefs: null };
+  const isMysqlStorage = deviceInfo.storage === 'mysql' && Boolean(deviceInfo.id);
+
+  let layout = loadLayout(config);
   let selectedRoom = null;
   try {
-    selectedRoom = localStorage.getItem(ROOM_STORAGE_KEY) || config.systems?.sonos?.defaultRoom || null;
+    selectedRoom =
+      deviceInfo.prefs?.selectedRoom ||
+      localStorage.getItem(ROOM_STORAGE_KEY) ||
+      config.systems?.sonos?.defaultRoom ||
+      null;
   } catch {
-    selectedRoom = config.systems?.sonos?.defaultRoom || null;
+    selectedRoom =
+      deviceInfo.prefs?.selectedRoom || config.systems?.sonos?.defaultRoom || null;
+  }
+  let deviceName =
+    typeof deviceInfo.prefs?.deviceName === 'string' ? deviceInfo.prefs.deviceName : '';
+  let persistTimer = null;
+
+  if (deviceStorageBadge) {
+    deviceStorageBadge.textContent = isMysqlStorage ? 'MySQL Synced' : 'Local Browser';
+    deviceStorageBadge.classList.toggle('is-mysql', isMysqlStorage);
+  }
+  if (deviceIdDisplay) {
+    deviceIdDisplay.textContent = deviceInfo.id || 'browser-local';
+  }
+  if (deviceNameInput) {
+    deviceNameInput.value = deviceName;
+    deviceNameInput.disabled = !isMysqlStorage;
+  }
+  if (btnSaveDeviceName) {
+    btnSaveDeviceName.disabled = !isMysqlStorage;
+  }
+
+  async function flushDeviceSettings() {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    if (!isMysqlStorage) {
+      return false;
+    }
+    await api.dashboard.saveDeviceSettings(
+      {
+        widgets: layout,
+        selectedRoom: selectedRoom || undefined,
+        deviceName,
+      },
+      deviceInfo.id
+    );
+    return true;
+  }
+
+  function scheduleDeviceSettingsSave() {
+    if (!isMysqlStorage) {
+      return;
+    }
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+    }
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      flushDeviceSettings().catch((err) => {
+        notify(`Could not save device settings: ${err.message}`, 'error');
+      });
+    }, 250);
+  }
+
+  function saveLayout(nextLayout) {
+    saveLocalLayout(nextLayout);
+    scheduleDeviceSettingsSave();
   }
 
   const mountedInstances = new Map();
@@ -179,6 +257,7 @@ function initDashboard() {
     } catch {
       // Ignore storage errors
     }
+    scheduleDeviceSettingsSave();
     events.dispatchEvent(new CustomEvent('room-changed', { detail: { room } }));
   }
 
@@ -409,12 +488,42 @@ function initDashboard() {
     setCustomizeOpen(false);
   });
 
-  btnResetLayout.addEventListener('click', () => {
+  if (btnSaveDeviceName && deviceNameInput) {
+    btnSaveDeviceName.addEventListener('click', async () => {
+      deviceName = deviceNameInput.value.trim();
+      try {
+        await flushDeviceSettings();
+        notify(
+          deviceName ? `Saved device name "${deviceName}"` : 'Cleared device name',
+          'success'
+        );
+      } catch (err) {
+        notify(`Could not save device name: ${err.message}`, 'error');
+      }
+    });
+  }
+
+  btnResetLayout.addEventListener('click', async () => {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
     layout = getDefaultLayout(config.dashboard?.widgets);
+    deviceName = '';
+    if (deviceNameInput) {
+      deviceNameInput.value = '';
+    }
     try {
       localStorage.removeItem(LAYOUT_STORAGE_KEY);
     } catch {
       // Ignore
+    }
+    if (isMysqlStorage) {
+      try {
+        await api.dashboard.resetDeviceSettings(deviceInfo.id);
+      } catch (err) {
+        notify(`Could not reset server settings: ${err.message}`, 'error');
+      }
     }
     renderCustomizeList();
     mountGrid();

@@ -4,7 +4,7 @@ import path from 'path';
 import loggerWare from 'morgan';
 import cookieParser from 'cookie-parser';
 import logger from './lib/logger.js';
-import index from './routes/index.js';
+import { createIndexRouter } from './routes/index.js';
 import Sonos from './routes/sonos.js';
 import amp from './routes/amp.js';
 import hs100 from './routes/hs100.js';
@@ -12,6 +12,7 @@ import homeAssistant from './routes/home-assistant.js';
 import SonosAlexa from './routes/sonos-alexa.js';
 import SonosAPI from './lib/sonos-api.js';
 import RoomServiceHelper from './lib/room-service-helper.js';
+import DashboardSettingsHelper from './lib/dashboard-settings-helper.js';
 import settings from './settings.js';
 import SonosSystem from 'sonos-discovery';
 import dirname from './lib/helpers/dirname.js';
@@ -24,6 +25,7 @@ logger.info('log level', process.env.NODE_LOG_LEVEL);
 const discovery = new SonosSystem(settings);
 const sonosApi = new SonosAPI(settings);
 const roomServiceHelper = new RoomServiceHelper();
+const dashboardSettingsHelper = new DashboardSettingsHelper();
 
 const app = express();
 
@@ -63,7 +65,7 @@ app.all('*', (req, res, next) => {
   next();
 });
 
-app.use('/', index);
+app.use('/', createIndexRouter(dashboardSettingsHelper));
 
 // Sonos via Echo w/ Lambda
 // Serve up static files from the webroot
@@ -116,10 +118,10 @@ app.use((err: HttpError, req: Request, res: Response, next: NextFunction) => {
 });
 
 /**
- * Releases shared background resources (such as the MySQL connection pool) during graceful shutdown.
+ * Releases shared background resources (such as MySQL connection pools) during graceful shutdown.
  */
 export async function shutdownResources(): Promise<void> {
-  await roomServiceHelper.close();
+  await Promise.all([roomServiceHelper.close(), dashboardSettingsHelper.close()]);
 }
 
 export default app;

@@ -79,6 +79,11 @@ class Sonos {
 
       const contentType = upstream.headers.get('content-type') || 'image/jpeg';
       const bytes = Buffer.from(await upstream.arrayBuffer());
+      if (bytes.length === 0 || !contentType.toLowerCase().startsWith('image/')) {
+        this.sendResponse(res, 404, { status: 'error', error: 'Upstream art is not an image' });
+        return;
+      }
+
       res.status(200);
       res.setHeader('Content-Type', contentType);
       res.setHeader('Cache-Control', 'public, max-age=3600');
