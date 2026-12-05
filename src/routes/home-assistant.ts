@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import settings from '../settings.js';
 import { checkAuth } from '../lib/basic-auth.js';
 import { fetchJson } from '../lib/helpers/http-fetch.js';
+import { HaWebSocketBridge } from '../lib/ha-ws-bridge.js';
 import logger from '../lib/logger.js';
 import type { HomeAssistantSettings } from '../types/index.js';
 
@@ -60,7 +61,7 @@ const ALLOWED_SERVICE_DATA_KEYS = [
   'percentage',
 ] as const;
 
-interface HaRawState {
+export interface HaRawState {
   entity_id: string;
   state: string;
   attributes?: Record<string, unknown>;
@@ -100,7 +101,7 @@ function getHaConfig(): { baseUrl: string | null; token: string | null } {
   return { baseUrl, token };
 }
 
-function mapRawState(raw: HaRawState): HaEntitySummary {
+export function mapRawState(raw: HaRawState): HaEntitySummary {
   const domain = raw.entity_id.split('.')[0] || '';
   const attrs: Record<string, unknown> = {};
   const sourceAttrs = raw.attributes || {};
@@ -125,9 +126,90 @@ function mapRawState(raw: HaRawState): HaEntitySummary {
   };
 }
 
-const router = Router();
+function getAllowedDomainsSet(): Set<string> {
+  return new Set(
+    settings.homeAssistant?.domains && settings.homeAssistant.domains.length > 0
+      ? settings.homeAssistant.domains
+      : DEFAULT_HA_DOMAINS
+  );
+}
 
-router.all('*', checkAuth(settings));
+/**
+ * Checks whether an entity ID passes the configured Home Assistant entity or domain filter.
+ */
+export function isEntityAllowed(entityId: string): boolean {
+  const configuredEntities = settings.homeAssistant?.entities;
+  if (Array.isArray(configuredEntities) && configuredEntities.length > 0) {
+    return configuredEntities.includes(entityId);
+  }
+  const domain = entityId.split('.')[0] || '';
+  return getAllowedDomainsSet().has(domain);
+}
+
+/**
+ * Creates the Home Assistant Express router backed by the given (or default) WebSocket bridge.
+ */
+export function createHomeAssistantRouter(customBridge?: HaWebSocketBridge): {
+  router: Router;
+  bridge: HaWebSocketBridge;
+} {
+  const bridge =
+    customBridge ??
+    new HaWebSocketBridge({
+      getConfig: getHaConfig,
+      isEntityAllowed,
+      mapState: mapRawState,
+    });
+
+  const router = Router();
+
+  router.all('*', checkAuth(settings));
+
+  router.get('/api/events', (req: Request, res: Response) => {
+    const { baseUrl, token } = getHaConfig();
+    if (!baseUrl || !token) {
+      res.status(400).json({ status: 'error', error: 'Home Assistant is not configured' });
+      return;
+    }
+
+    res.set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    req.socket?.setTimeout(0);
+    res.flushHeaders();
+
+    const writeEvent = (eventName: string, payload: unknown): void => {
+      if (!res.writableEnded) {
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    if (!res.writableEnded) {
+      res.write('retry: 3000\n\n');
+    }
+    writeEvent('ready', { connected: bridge.isConnected() });
+
+    const unsubscribe = bridge.subscribe((evt) => {
+      writeEvent(evt.type, evt);
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 25000);
+    heartbeat.unref?.();
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    };
+
+    req.on('close', cleanup);
+  });
 
 router.get('/api/info', (_req: Request, res: Response) => {
   const { baseUrl, token } = getHaConfig();
@@ -143,26 +225,22 @@ router.get('/api/info', (_req: Request, res: Response) => {
   });
 });
 
-router.get('/api/states', async (req: Request, res: Response) => {
-  const { baseUrl, token } = getHaConfig();
-  if (!baseUrl || !token) {
-    res.status(400).json({ status: 'error', error: 'Home Assistant is not configured' });
-    return;
-  }
+  router.get('/api/states', async (req: Request, res: Response) => {
+    const { baseUrl, token } = getHaConfig();
+    if (!baseUrl || !token) {
+      res.status(400).json({ status: 'error', error: 'Home Assistant is not configured' });
+      return;
+    }
 
-  try {
-    const rawStates = await fetchJson<HaRawState[]>(`${baseUrl}/api/states`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
+    try {
+      const rawStates = await fetchJson<HaRawState[]>(`${baseUrl}/api/states`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
-    const configuredEntities = settings.homeAssistant?.entities;
-    const allowedDomains = new Set(
-      settings.homeAssistant?.domains && settings.homeAssistant.domains.length > 0
-        ? settings.homeAssistant.domains
-        : DEFAULT_HA_DOMAINS
-    );
+      const configuredEntities = settings.homeAssistant?.entities;
+      const allowedDomains = getAllowedDomainsSet();
 
     const queryDomainsRaw = typeof req.query.domains === 'string' ? req.query.domains : '';
     const queryDomains = queryDomainsRaw.trim() !== ''
@@ -255,7 +333,17 @@ router.post('/api/service/:domain/:service', async (req: Request, res: Response)
     logger.error(`Home Assistant service ${domain}.${service} failed:`, msg);
     res.status(502).json({ status: 'error', error: 'Failed to call Home Assistant service' });
   }
-});
+  });
+
+  return { router, bridge };
+}
+
+const defaultInstance = createHomeAssistantRouter();
+
+/** Closes the default shared Home Assistant WebSocket bridge during shutdown. */
+export function closeHomeAssistantBridge(): void {
+  defaultInstance.bridge.close();
+}
 
 /** Express router proxying authenticated Home Assistant REST API requests (`/ha/api/*`). */
-export default router;
+export default defaultInstance.router;

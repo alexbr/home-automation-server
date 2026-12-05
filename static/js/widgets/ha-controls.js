@@ -62,9 +62,9 @@ export const haControlsWidget = {
 
     container.append(header, tabsRow, filterRow, listEl);
 
-    const invoke = async (domain, service, payload, label) => {
+    const invoke = async (domain, service, payload, label, optimisticPatch) => {
       try {
-        await ctx.ha.callService(domain, service, payload);
+        await ctx.ha.callService(domain, service, payload, optimisticPatch);
         if (label) {
           ctx.notify(label, 'success');
         }
@@ -131,12 +131,12 @@ export const haControlsWidget = {
             return;
           }
           unlockPending.delete(entity.entity_id);
-          btn.disabled = true;
           await invoke(
             'lock',
             isLocked ? 'unlock' : 'lock',
             { entity_id: entity.entity_id },
-            `${entity.friendly_name}: ${isLocked ? 'Unlocking' : 'Locking'}`
+            `${entity.friendly_name}: ${isLocked ? 'Unlocking' : 'Locking'}`,
+            { state: isLocked ? 'unlocked' : 'locked' }
           );
         });
         actions.append(pinBtn, btn);
@@ -158,12 +158,18 @@ export const haControlsWidget = {
           btn.className = 'btn btn-sm btn-secondary';
           btn.textContent = action.label;
           btn.addEventListener('click', () => {
-            btn.disabled = true;
+            const patch =
+              action.svc === 'open_cover'
+                ? { state: 'open' }
+                : action.svc === 'close_cover'
+                  ? { state: 'closed' }
+                  : undefined;
             invoke(
               'cover',
               action.svc,
               { entity_id: entity.entity_id },
-              `${entity.friendly_name}: ${action.label}`
+              `${entity.friendly_name}: ${action.label}`,
+              patch
             );
           });
           controls.appendChild(btn);
@@ -182,13 +188,12 @@ export const haControlsWidget = {
       toggleBtn.textContent = isUnavailable ? entity.state : isOn ? 'ON' : 'OFF';
       toggleBtn.setAttribute('aria-pressed', String(isOn));
       toggleBtn.addEventListener('click', async () => {
-        toggleBtn.disabled = true;
-        toggleBtn.textContent = '...';
         await invoke(
           entity.domain,
           'toggle',
           { entity_id: entity.entity_id },
-          `${entity.friendly_name}: ${isOn ? 'OFF' : 'ON'}`
+          `${entity.friendly_name}: ${isOn ? 'OFF' : 'ON'}`,
+          { state: isOn ? 'off' : 'on' }
         );
       });
 
@@ -218,10 +223,20 @@ export const haControlsWidget = {
         slider.setAttribute('aria-label', `${entity.friendly_name} brightness`);
 
         const sendBrightness = (pct) => {
-          invoke('light', 'turn_on', {
-            entity_id: entity.entity_id,
-            brightness_pct: Number(pct),
-          });
+          const level = Number(pct);
+          invoke(
+            'light',
+            'turn_on',
+            {
+              entity_id: entity.entity_id,
+              brightness_pct: level,
+            },
+            null,
+            {
+              state: 'on',
+              attributes: { brightness: Math.round((level / 100) * 255) },
+            }
+          );
         };
 
         slider.addEventListener('pointerdown', () => {
@@ -271,7 +286,8 @@ export const haControlsWidget = {
         countBadge.textContent = '0';
         tabsRow.hidden = true;
         filterRow.hidden = true;
-        listEl.replaceChildren();
+        const prevScroll = listEl.scrollTop;
+      listEl.replaceChildren();
         const empty = document.createElement('div');
         empty.className = 'empty-state';
         empty.textContent = 'Home Assistant is not configured in settings.json.';
@@ -283,7 +299,8 @@ export const haControlsWidget = {
         countBadge.textContent = 'Offline';
         tabsRow.hidden = true;
         filterRow.hidden = true;
-        listEl.replaceChildren();
+        const prevScroll = listEl.scrollTop;
+      listEl.replaceChildren();
         const empty = document.createElement('div');
         empty.className = 'empty-state';
         empty.textContent = `Home Assistant unavailable: ${error}`;
@@ -337,6 +354,7 @@ export const haControlsWidget = {
           ? String(controls.length)
           : `${filtered.length}/${controls.length}`;
 
+      const prevScroll = listEl.scrollTop;
       listEl.replaceChildren();
 
       if (!loaded) {
@@ -381,6 +399,9 @@ export const haControlsWidget = {
 
       for (const entity of filtered) {
         listEl.appendChild(renderEntityRow(entity, pinnedSet.has(entity.entity_id)));
+      }
+      if (prevScroll > 0) {
+        listEl.scrollTop = prevScroll;
       }
     }
 

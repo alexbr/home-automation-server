@@ -324,12 +324,165 @@ function initDashboard() {
   const HA_WIDGET_IDS = ['ha-favorites', 'ha-controls', 'ha-scenes', 'ha-climate'];
   let haInFlight = null;
   let haNotifiedOffline = false;
+  let haLastSignature = '';
+  let haLastPollAt = 0;
+  let haEventSource = null;
+  const haReconcileTimers = new Map();
+
+  function cloneEntity(entity) {
+    return {
+      ...entity,
+      attributes: entity.attributes ? { ...entity.attributes } : {},
+    };
+  }
+
+  function clearHaReconcileTimer(entityId) {
+    const timer = haReconcileTimers.get(entityId);
+    if (timer) {
+      clearTimeout(timer);
+      haReconcileTimers.delete(entityId);
+    }
+  }
 
   const haStore = {
     entities: [],
     loaded: false,
     error: null,
+    liveConnected: false,
     configured: Boolean(config.systems?.homeAssistant?.configured),
+    applyEntityUpdate(entity) {
+      if (!entity || typeof entity.entity_id !== 'string') {
+        return false;
+      }
+      clearHaReconcileTimer(entity.entity_id);
+      const nextList = [...haStore.entities];
+      const idx = nextList.findIndex((e) => e.entity_id === entity.entity_id);
+      if (idx !== -1) {
+        if (JSON.stringify(nextList[idx]) === JSON.stringify(entity) && haStore.loaded) {
+          return false;
+        }
+        nextList[idx] = entity;
+      } else {
+        nextList.push(entity);
+      }
+      haStore.entities = nextList;
+      haStore.loaded = true;
+      haStore.error = null;
+      haLastSignature = JSON.stringify(nextList);
+      events.dispatchEvent(new CustomEvent('ha-updated'));
+      return true;
+    },
+    removeEntity(entityId) {
+      if (!entityId) {
+        return false;
+      }
+      clearHaReconcileTimer(entityId);
+      const nextList = haStore.entities.filter((e) => e.entity_id !== entityId);
+      if (nextList.length === haStore.entities.length) {
+        return false;
+      }
+      haStore.entities = nextList;
+      haLastSignature = JSON.stringify(nextList);
+      events.dispatchEvent(new CustomEvent('ha-updated'));
+      return true;
+    },
+    applyStates(states, skipIfUnchangedId, previousState) {
+      if (!Array.isArray(states) || states.length === 0) {
+        return false;
+      }
+      let changed = false;
+      const nextList = [...haStore.entities];
+      for (const st of states) {
+        if (!st || typeof st.entity_id !== 'string') {
+          continue;
+        }
+        if (skipIfUnchangedId && st.entity_id === skipIfUnchangedId && st.state === previousState) {
+          continue;
+        }
+        clearHaReconcileTimer(st.entity_id);
+        const idx = nextList.findIndex((e) => e.entity_id === st.entity_id);
+        if (idx !== -1) {
+          if (JSON.stringify(nextList[idx]) !== JSON.stringify(st)) {
+            nextList[idx] = st;
+            changed = true;
+          }
+        } else {
+          nextList.push(st);
+          changed = true;
+        }
+      }
+      if (!changed && haStore.loaded) {
+        return false;
+      }
+      haStore.entities = nextList;
+      haStore.loaded = true;
+      haStore.error = null;
+      haLastSignature = JSON.stringify(nextList);
+      events.dispatchEvent(new CustomEvent('ha-updated'));
+      return true;
+    },
+    connectEvents() {
+      const basePath = config.systems?.homeAssistant?.basePath;
+      if (!haStore.configured || !basePath || typeof EventSource !== 'function' || haEventSource) {
+        return;
+      }
+      const es = new EventSource(`${basePath}/api/events`);
+      haEventSource = es;
+
+      es.addEventListener('ready', (evt) => {
+        try {
+          const data = JSON.parse(evt.data);
+          haStore.liveConnected = Boolean(data?.connected);
+        } catch {
+          haStore.liveConnected = false;
+        }
+      });
+
+      es.addEventListener('connected', () => {
+        haStore.liveConnected = true;
+        haNotifiedOffline = false;
+      });
+
+      es.addEventListener('resync', () => {
+        haStore.liveConnected = true;
+        haStore.refresh();
+      });
+
+      es.addEventListener('state', (evt) => {
+        haStore.liveConnected = true;
+        try {
+          const data = JSON.parse(evt.data);
+          if (data?.entity) {
+            haStore.applyEntityUpdate(data.entity);
+          }
+        } catch {
+          // Ignore malformed event
+        }
+      });
+
+      es.addEventListener('removed', (evt) => {
+        haStore.liveConnected = true;
+        try {
+          const data = JSON.parse(evt.data);
+          if (data?.entity_id) {
+            haStore.removeEntity(data.entity_id);
+          }
+        } catch {
+          // Ignore malformed event
+        }
+      });
+
+      es.onerror = () => {
+        haStore.liveConnected = false;
+      };
+    },
+    disconnectEvents() {
+      if (haEventSource) {
+        haEventSource.close();
+        haEventSource = null;
+      }
+      haStore.liveConnected = false;
+    },
     async refresh() {
       if (!haStore.configured) {
         haStore.loaded = true;
@@ -341,28 +494,95 @@ function initDashboard() {
         return haInFlight;
       }
       haInFlight = (async () => {
+        let shouldNotify = false;
         try {
           const res = await api.ha.getStates();
-          haStore.entities = Array.isArray(res?.entities) ? res.entities : [];
+          const nextEntities = Array.isArray(res?.entities) ? res.entities : [];
+          const nextSignature = JSON.stringify(nextEntities);
+          const wasLoaded = haStore.loaded;
+          const hadError = Boolean(haStore.error);
+
           haStore.loaded = true;
           haStore.error = null;
           haNotifiedOffline = false;
+          haLastPollAt = Date.now();
+
+          if (!wasLoaded || hadError || nextSignature !== haLastSignature) {
+            haStore.entities = nextEntities;
+            haLastSignature = nextSignature;
+            shouldNotify = true;
+          }
         } catch (err) {
           haStore.error = err.message;
+          shouldNotify = true;
           if (!haNotifiedOffline) {
             haNotifiedOffline = true;
             notify(`Home Assistant offline: ${err.message}`, 'error');
           }
         } finally {
           haInFlight = null;
-          events.dispatchEvent(new CustomEvent('ha-updated'));
+          if (shouldNotify) {
+            events.dispatchEvent(new CustomEvent('ha-updated'));
+          }
         }
       })();
       return haInFlight;
     },
-    async callService(domain, service, payload) {
-      await api.ha.callService(domain, service, payload);
-      await haStore.refresh();
+    async callService(domain, service, payload, optimisticPatch) {
+      const entityId = typeof payload?.entity_id === 'string' ? payload.entity_id : null;
+      let snapshot = null;
+
+      if (optimisticPatch && entityId) {
+        const idx = haStore.entities.findIndex((e) => e.entity_id === entityId);
+        if (idx !== -1) {
+          const prev = haStore.entities[idx];
+          snapshot = { idx, entity: cloneEntity(prev) };
+          const patched = {
+            ...prev,
+            ...(optimisticPatch.state !== undefined ? { state: optimisticPatch.state } : {}),
+            attributes: optimisticPatch.attributes
+              ? { ...(prev.attributes || {}), ...optimisticPatch.attributes }
+              : prev.attributes,
+          };
+          const nextList = [...haStore.entities];
+          nextList[idx] = patched;
+          haStore.entities = nextList;
+          haLastSignature = JSON.stringify(nextList);
+          events.dispatchEvent(new CustomEvent('ha-updated'));
+        }
+      }
+
+      try {
+        const res = await api.ha.callService(domain, service, payload);
+        if (Array.isArray(res?.states) && res.states.length > 0) {
+          haStore.applyStates(
+            res.states,
+            optimisticPatch ? entityId : null,
+            snapshot?.entity?.state
+          );
+        }
+        if (entityId) {
+          clearHaReconcileTimer(entityId);
+          const delayMs = haStore.liveConnected ? 1800 : 650;
+          const timer = setTimeout(() => {
+            haReconcileTimers.delete(entityId);
+            haStore.refresh();
+          }, delayMs);
+          haReconcileTimers.set(entityId, timer);
+        }
+      } catch (err) {
+        if (snapshot) {
+          const rollbackList = [...haStore.entities];
+          const curIdx = rollbackList.findIndex((e) => e.entity_id === entityId);
+          if (curIdx !== -1) {
+            rollbackList[curIdx] = snapshot.entity;
+            haStore.entities = rollbackList;
+            haLastSignature = JSON.stringify(rollbackList);
+            events.dispatchEvent(new CustomEvent('ha-updated'));
+          }
+        }
+        throw err;
+      }
     },
   };
 
@@ -443,8 +663,13 @@ function initDashboard() {
       }
     }
 
-    if (hasMountedHaWidget() && !haStore.loaded) {
-      haStore.refresh();
+    if (hasMountedHaWidget()) {
+      haStore.connectEvents();
+      if (!haStore.loaded) {
+        haStore.refresh();
+      }
+    } else {
+      haStore.disconnectEvents();
     }
   }
 
@@ -623,12 +848,15 @@ function initDashboard() {
 
   mountGrid();
 
-  // Visibility-aware background polling
+  // Visibility-aware background polling (SSE handles instant HA updates when live)
   setInterval(() => {
     if (!document.hidden) {
       refreshById('sonos-player');
       if (hasMountedHaWidget()) {
-        haStore.refresh();
+        const now = Date.now();
+        if (!haStore.liveConnected || now - haLastPollAt >= 60000) {
+          haStore.refresh();
+        }
       }
     }
   }, 5000);

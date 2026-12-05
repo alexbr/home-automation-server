@@ -121,9 +121,9 @@ export const haFavoritesWidget = {
 
     container.append(header, statusEl, viewContainer, editorContainer);
 
-    const invoke = async (domain, service, payload, label) => {
+    const invoke = async (domain, service, payload, label, optimisticPatch) => {
       try {
-        await ctx.ha.callService(domain, service, payload);
+        await ctx.ha.callService(domain, service, payload, optimisticPatch);
         if (label) {
           ctx.notify(label, 'success');
         }
@@ -211,7 +211,8 @@ export const haFavoritesWidget = {
             'lock',
             isLocked ? 'unlock' : 'lock',
             { entity_id: entity.entity_id },
-            `${friendly}: ${isLocked ? 'Unlocking' : 'Locking'}`
+            `${friendly}: ${isLocked ? 'Unlocking' : 'Locking'}`,
+            { state: isLocked ? 'unlocked' : 'locked' }
           );
           return;
         }
@@ -222,16 +223,19 @@ export const haFavoritesWidget = {
             'cover',
             isOpen ? 'close_cover' : 'open_cover',
             { entity_id: entity.entity_id },
-            `${friendly}: ${isOpen ? 'Closing' : 'Opening'}`
+            `${friendly}: ${isOpen ? 'Closing' : 'Opening'}`,
+            { state: isOpen ? 'closed' : 'open' }
           );
           return;
         }
 
+        const nextState = entity.state === 'on' ? 'off' : 'on';
         await invoke(
           entity.domain,
           'toggle',
           { entity_id: entity.entity_id },
-          `${friendly}: ${entity.state === 'on' ? 'OFF' : 'ON'}`
+          `${friendly}: ${nextState.toUpperCase()}`,
+          { state: nextState }
         );
       };
 
@@ -260,10 +264,20 @@ export const haFavoritesWidget = {
         slider.setAttribute('aria-label', `${entity.friendly_name || entity.entity_id} brightness`);
 
         const sendBrightness = (pct) => {
-          invoke('light', 'turn_on', {
-            entity_id: entity.entity_id,
-            brightness_pct: Number(pct),
-          });
+          const level = Number(pct);
+          invoke(
+            'light',
+            'turn_on',
+            {
+              entity_id: entity.entity_id,
+              brightness_pct: level,
+            },
+            null,
+            {
+              state: 'on',
+              attributes: { brightness: Math.round((level / 100) * 255) },
+            }
+          );
         };
 
         slider.addEventListener('pointerdown', (evt) => {
@@ -376,6 +390,7 @@ export const haFavoritesWidget = {
         .filter((e) => matchesSearch(e, pickerSearch))
         .sort(compareByName);
 
+      const prevPickerScroll = pickerListEl.scrollTop;
       pickerListEl.replaceChildren();
       if (filteredPicker.length === 0) {
         const empty = document.createElement('div');
@@ -413,6 +428,9 @@ export const haFavoritesWidget = {
 
         row.append(meta, pinBtn);
         pickerListEl.appendChild(row);
+      }
+      if (prevPickerScroll > 0) {
+        pickerListEl.scrollTop = prevPickerScroll;
       }
     }
 
@@ -473,6 +491,7 @@ export const haFavoritesWidget = {
         return;
       }
 
+      const prevGridScroll = viewContainer.querySelector('.ha-fav-grid')?.scrollTop ?? 0;
       editorContainer.hidden = true;
       viewContainer.hidden = false;
       viewContainer.replaceChildren();
@@ -501,6 +520,9 @@ export const haFavoritesWidget = {
         grid.appendChild(renderFavoriteTile(entity));
       }
       viewContainer.appendChild(grid);
+      if (prevGridScroll > 0) {
+        grid.scrollTop = prevGridScroll;
+      }
     }
 
     const onUpdated = () => render();

@@ -8,7 +8,7 @@ import { createIndexRouter } from './routes/index.js';
 import Sonos from './routes/sonos.js';
 import amp from './routes/amp.js';
 import hs100 from './routes/hs100.js';
-import homeAssistant from './routes/home-assistant.js';
+import homeAssistant, { closeHomeAssistantBridge } from './routes/home-assistant.js';
 import SonosAlexa from './routes/sonos-alexa.js';
 import SonosAPI from './lib/sonos-api.js';
 import RoomServiceHelper from './lib/room-service-helper.js';
@@ -121,6 +121,7 @@ app.use((err: HttpError, req: Request, res: Response, next: NextFunction) => {
  * Releases shared background resources (such as MySQL connection pools) during graceful shutdown.
  */
 export async function shutdownResources(): Promise<void> {
+  closeHomeAssistantBridge();
   await Promise.all([roomServiceHelper.close(), dashboardSettingsHelper.close()]);
 }
 

@@ -11,10 +11,16 @@ import SonosAlexa from '../dist/routes/sonos-alexa.js';
 import Sonos from '../dist/routes/sonos.js';
 import { createIndexRouter } from '../dist/routes/index.js';
 import ampRouter from '../dist/routes/amp.js';
-import homeAssistantRouter from '../dist/routes/home-assistant.js';
+import homeAssistantRouter, {
+  createHomeAssistantRouter,
+  isEntityAllowed,
+  mapRawState,
+} from '../dist/routes/home-assistant.js';
 import settings from '../dist/settings.js';
 import { checkAuth } from '../dist/lib/basic-auth.js';
 import { fetchJson, fetchText, HttpError } from '../dist/lib/helpers/http-fetch.js';
+import { HaWebSocketBridge } from '../dist/lib/ha-ws-bridge.js';
+import type { WebSocketLike, WebSocketMessageEvent } from '../dist/lib/ha-ws-bridge.js';
 import SonosAPI from '../dist/lib/sonos-api.js';
 import RoomServiceHelper from '../dist/lib/room-service-helper.js';
 import DashboardSettingsHelper from '../dist/lib/dashboard-settings-helper.js';
@@ -1244,6 +1250,128 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       }
     } finally {
       settings.db = origDb;
+    }
+  });
+
+  it('HaWebSocketBridge authenticates, filters state_changed events, and streams SSE via /ha/api/events', async () => {
+    const prevHa = settings.homeAssistant;
+    settings.homeAssistant = {
+      url: 'http://ha.local:8123',
+      token: 'ws-secret-token',
+      entities: ['light.kitchen_light'],
+    };
+
+    const sentPayloads: Array<Record<string, unknown>> = [];
+    const messageListeners: Array<(evt: WebSocketMessageEvent) => void> = [];
+    let closedCount = 0;
+
+    const mockSocket: WebSocketLike = {
+      readyState: 1,
+      send(data: string) {
+        sentPayloads.push(JSON.parse(data) as Record<string, unknown>);
+      },
+      close() {
+        closedCount += 1;
+      },
+      addEventListener(type: string, listener: (evt: WebSocketMessageEvent) => void) {
+        if (type === 'message') {
+          messageListeners.push(listener);
+        }
+      },
+    };
+
+    const bridge = new HaWebSocketBridge({
+      getConfig: () => ({ baseUrl: 'http://ha.local:8123', token: 'ws-secret-token' }),
+      isEntityAllowed,
+      mapState: mapRawState,
+      createWebSocket: () => mockSocket,
+      idleDisconnectMs: 100,
+    });
+
+    const { router } = createHomeAssistantRouter(bridge);
+    const sseApp = express();
+    sseApp.use('/ha', router);
+    const sseServer = http.createServer(sseApp);
+    await new Promise<void>((resolve) => sseServer.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const ssePort = (sseServer.address() as AddressInfo).port;
+      let sseBuffer = '';
+
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(
+          {
+            hostname: '127.0.0.1',
+            port: ssePort,
+            path: '/ha/api/events',
+          },
+          (res) => {
+            assert.equal(res.statusCode, 200);
+            assert.ok(String(res.headers['content-type']).includes('text/event-stream'));
+
+            let handshakeSent = false;
+            res.on('data', (chunk: Buffer) => {
+              sseBuffer += chunk.toString();
+
+              if (!handshakeSent && sseBuffer.includes('event: ready')) {
+                handshakeSent = true;
+                for (const l of messageListeners) {
+                  l({ data: JSON.stringify({ type: 'auth_required' }) });
+                  l({ data: JSON.stringify({ type: 'auth_ok' }) });
+                  l({
+                    data: JSON.stringify({
+                      type: 'event',
+                      event: {
+                        event_type: 'state_changed',
+                        data: {
+                          entity_id: 'light.ignored_entity',
+                          new_state: { entity_id: 'light.ignored_entity', state: 'on', attributes: {} },
+                        },
+                      },
+                    }),
+                  });
+                  l({
+                    data: JSON.stringify({
+                      type: 'event',
+                      event: {
+                        event_type: 'state_changed',
+                        data: {
+                          entity_id: 'light.kitchen_light',
+                          new_state: {
+                            entity_id: 'light.kitchen_light',
+                            state: 'on',
+                            attributes: { friendly_name: 'Kitchen Lights', brightness: 180 },
+                          },
+                        },
+                      },
+                    }),
+                  });
+                }
+              }
+
+              if (sseBuffer.includes('"entity_id":"light.kitchen_light"')) {
+                req.destroy();
+                resolve();
+              }
+            });
+          }
+        );
+        req.on('error', reject);
+      });
+
+      assert.equal(sentPayloads[0].type, 'auth');
+      assert.equal(sentPayloads[0].access_token, 'ws-secret-token');
+      assert.equal(sentPayloads[1].type, 'subscribe_events');
+      assert.equal(sentPayloads[1].event_type, 'state_changed');
+      assert.ok(sseBuffer.includes('event: connected'));
+      assert.ok(sseBuffer.includes('event: state'));
+      assert.ok(sseBuffer.includes('"entity_id":"light.kitchen_light"'));
+      assert.ok(!sseBuffer.includes('light.ignored_entity'));
+    } finally {
+      bridge.close();
+      assert.ok(closedCount >= 1);
+      settings.homeAssistant = prevHa;
+      await new Promise<void>((resolve) => sseServer.close(() => resolve()));
     }
   });
 });
