@@ -47,6 +47,56 @@ export interface MysqlSettings {
   database?: string;
 }
 
+/** A quick link entry displayed on the dashboard. */
+export interface DashboardLink {
+  /** Human-readable link title. */
+  label: string;
+  /** Target URL (relative or absolute). */
+  url: string;
+  /** Whether to open the link in a new browser tab. */
+  external?: boolean;
+}
+
+/** Default visibility and sizing preferences for a dashboard widget. */
+export interface DashboardWidgetPref {
+  /** Registered widget identifier (e.g. `'sonos-player'`, `'hs100'`). */
+  id: string;
+  /** Whether the widget is enabled by default. */
+  enabled?: boolean;
+  /** Whether the widget spans wide columns on larger screens. */
+  wide?: boolean;
+}
+
+/** Server-provided defaults for the customizable touch dashboard. */
+export interface DashboardSettings {
+  /** Custom dashboard header title. */
+  title?: string;
+  /** Ordered list of default widget visibility/sizing overrides. */
+  widgets?: DashboardWidgetPref[];
+  /** Quick links shown in the Links widget. */
+  links?: DashboardLink[];
+  /** Ordered list of Sonos favorite titles to pin at the top of the Favorites grid. */
+  pinnedFavorites?: string[];
+}
+
+/** Connection and entity filter settings for the Home Assistant REST API proxy. */
+export interface HomeAssistantSettings {
+  /** Full base URL (e.g. `http://192.168.10.28:8123`). Takes precedence over `host`/`port`. */
+  url?: string;
+  /** Hostname or IP address (e.g. `homeassistant.rodriguez.lan`). */
+  host?: string;
+  /** Port number used with `host` (default: `8123`). */
+  port?: number | string;
+  /** Protocol used with `host` (default: `'http'`). */
+  protocol?: 'http' | 'https';
+  /** Long-Lived Access Token created in Home Assistant user profile. */
+  token?: string;
+  /** Optional explicit allowlist of entity IDs to expose in the dashboard. */
+  entities?: string[];
+  /** Optional domain filter when `entities` is omitted. */
+  domains?: string[];
+}
+
 /** Mapping between a Sonos room name and a LAN-controlled amplifier host. */
 export interface AmpControlSetting {
   /** Hostname or IP address of the amplifier HTTP controller. */
@@ -100,6 +150,10 @@ export interface Settings {
   library?: LibrarySettings;
   db?: { mysql?: MysqlSettings };
   ampControl?: AmpControlSetting[];
+  /** Optional Home Assistant connection and entity filter settings. */
+  homeAssistant?: HomeAssistantSettings;
+  /** Optional defaults for the web dashboard layout and links. */
+  dashboard?: DashboardSettings;
 }
 
 /** Playback mode flags reported by a Sonos coordinator. */
@@ -116,6 +170,7 @@ export interface SonosCurrentTrack {
   album?: string;
   uri?: string;
   albumArtUri?: string;
+  absoluteAlbumArtUri?: string;
 }
 
 /** Current transport and audio state of a Sonos player. */
@@ -147,6 +202,7 @@ export interface SonosFavoriteOrPlaylist {
   title: string;
   uri?: string;
   metadata?: string;
+  albumArtUri?: string;
 }
 
 /** A single item returned by `player.browse()` for the local music library. */

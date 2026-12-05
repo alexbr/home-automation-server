@@ -30,9 +30,63 @@ class Sonos {
       });
     });
 
+    this.router.get('/art', (req, res) => {
+      void this.artHandler(req, res);
+    });
+
     this.router.get('*', (req, res) => {
       this.requestHandler(req, res);
     });
+  }
+
+  /**
+   * Same-origin proxy for local Sonos player artwork paths (`/getaa...` or `/img...`)
+   * so mixed-content/LAN browser requests load reliably via the automation server.
+   */
+  async artHandler(req: Request, res: Response): Promise<void> {
+    const rawPath = typeof req.query.path === 'string' ? req.query.path : '';
+    const room = typeof req.query.room === 'string' ? req.query.room : '';
+
+    if (
+      !rawPath
+      || (!rawPath.startsWith('/getaa') && !rawPath.startsWith('/img'))
+      || rawPath.includes('..')
+      || rawPath.includes('://')
+    ) {
+      this.sendResponse(res, 400, { status: 'error', error: 'Invalid art path' });
+      return;
+    }
+
+    const player = room ? this.discovery.getPlayer(room) : this.discovery.getAnyPlayer();
+    if (!player || !player.baseUrl) {
+      this.sendResponse(res, 404, { status: 'error', error: 'Sonos player not found' });
+      return;
+    }
+
+    try {
+      const baseOrigin = new URL(player.baseUrl).origin;
+      const targetUrl = new URL(rawPath, player.baseUrl);
+      if (targetUrl.origin !== baseOrigin) {
+        this.sendResponse(res, 400, { status: 'error', error: 'Invalid art origin' });
+        return;
+      }
+
+      const upstream = await fetch(targetUrl.toString());
+      if (!upstream.ok) {
+        this.sendResponse(res, upstream.status, { status: 'error', error: `Upstream art HTTP ${upstream.status}` });
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+      const bytes = Buffer.from(await upstream.arrayBuffer());
+      res.status(200);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(bytes);
+    } catch (error: unknown) {
+      logger.error('Failed to proxy Sonos artwork', error);
+      this.sendResponse(res, 502, { status: 'error', error: 'Failed to fetch Sonos artwork' });
+    }
   }
 
   /** Returns the configured Express `Router` for mounting at `/sonos`. */

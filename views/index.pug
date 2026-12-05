@@ -1,14 +1,75 @@
 extends layout
 
+block styles
+  link(rel='stylesheet', href=(urlPrefix || '') + '/css/dashboard.css')
+
 block content
-  div.content
-    h1= title
-    div.docs
-      p
-        a(href='https://plex.alexbr.com', target='_blank') Plex
-        br
-        a(href='amp/') Amplifier
-        br
-        a(href='sonos/') Sonos
-        br
-        a(href='hs100/') Smartplug
+  -
+    var resolvedPrefix = urlPrefix || '';
+    var safeConfig = dashboardConfig || {
+      title: title || "Alex's Home Automation",
+      urlPrefix: resolvedPrefix,
+      systems: {
+        sonos: { basePath: resolvedPrefix + '/sonos', defaultRoom: null, validServices: ['spotify', 'apple', 'library'] },
+        amp: { basePath: resolvedPrefix + '/amp', configured: false, amps: [] },
+        hs100: { basePath: resolvedPrefix + '/hs100', enabled: true },
+        homeAssistant: { basePath: resolvedPrefix + '/ha', configured: false, url: null }
+      },
+      dashboard: {
+        widgets: [
+          { id: 'sonos-player', enabled: true, wide: true },
+          { id: 'sonos-library', enabled: true, wide: true },
+          { id: 'ha-controls', enabled: false, wide: false },
+          { id: 'ha-scenes', enabled: false, wide: false },
+          { id: 'ha-climate', enabled: false, wide: false },
+          { id: 'amp', enabled: true, wide: false },
+          { id: 'hs100', enabled: true, wide: false },
+          { id: 'links', enabled: true, wide: false }
+        ],
+        links: [
+          { label: 'Plex', url: 'https://plex.alexbr.com', external: true },
+          { label: 'Sonos API Docs', url: resolvedPrefix + '/sonos/', external: false },
+          { label: 'Amplifier (Legacy)', url: resolvedPrefix + '/amp/', external: false },
+          { label: 'HS100 (Legacy)', url: resolvedPrefix + '/hs100/', external: false }
+        ],
+        pinnedFavorites: [
+          'Jazz',
+          'Classical',
+          'BassDrive',
+          'Groove Salad',
+          'Sludge Metal',
+          'Star Lord',
+          'White Noise'
+        ]
+      }
+    };
+    var serializedConfig = JSON.stringify(safeConfig).replace(/</g, '\\u003c');
+
+  div.app-shell
+    header.topbar
+      div.topbar-brand
+        span#status-dot.status-dot(title='Connected')
+        h1#dashboard-title.topbar-title= title || safeConfig.title
+      div.topbar-actions
+        button#btn-pause-all.btn.btn-secondary(type='button', title='Pause all Sonos zones') Pause All
+        button#btn-resume-all.btn.btn-secondary(type='button', title='Resume all Sonos zones') Resume All
+        button#btn-refresh-all.btn.btn-secondary(type='button', title='Refresh all systems') Refresh
+        button#btn-customize.btn.btn-primary(type='button', aria-expanded='false', aria-controls='customize-panel') Customize
+
+    aside#customize-panel.customize-panel(hidden)
+      div.customize-header
+        div
+          h2 Customize Dashboard
+          p.customize-hint Toggle, reorder, or resize system cards. Changes save on this device. Disable Smart Plugs (HS100) once moved into Home Assistant.
+        div.customize-header-actions
+          button#btn-reset-layout.btn.btn-secondary(type='button') Reset Layout
+          button#btn-close-customize.btn.btn-primary(type='button') Done
+      ul#customize-list.customize-list
+
+    main#dashboard-grid.dashboard-grid
+      div.loading-placeholder Loading Sonos, Amplifier, and Smart Plugs dashboard...
+
+    div#toast-container.toast-container(aria-live='polite', aria-atomic='true')
+
+  script#dashboard-config(type='application/json')!= serializedConfig
+  script(type='module', src=resolvedPrefix + '/js/dashboard.js')

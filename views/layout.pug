@@ -1,7 +1,14 @@
 doctype html
-html
+html(lang='en')
   head
+    meta(charset='utf-8')
+    meta(name='viewport', content='width=device-width, initial-scale=1, viewport-fit=cover')
+    meta(name='apple-mobile-web-app-capable', content='yes')
+    meta(name='theme-color', content='#0f1117')
     title= title || 'Home Automation Server'
-    link(rel='stylesheet', href=(urlPrefix || '') + '/stylesheets/style.css')
+    link(rel='manifest', href=(urlPrefix || '') + '/manifest.json')
+    block styles
+      link(rel='stylesheet', href=(urlPrefix || '') + '/stylesheets/style.css')
+    block head
   body
     block content

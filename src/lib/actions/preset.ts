@@ -3,6 +3,10 @@ import logger from '../logger.js';
 import type { SonosApiLike, SonosPlayer, SonosPreset } from '../../types/index.js';
 
 function presetsAction(player: SonosPlayer, values: unknown[]): Promise<unknown> {
+  if (!values || values.length === 0 || !values[0]) {
+    return Promise.resolve(Object.keys(presets));
+  }
+
   const value = decodeURIComponent(String(values[0]));
   let preset: SonosPreset | undefined;
   if (value.startsWith('{')) {

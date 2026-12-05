@@ -46,5 +46,16 @@ export function validateSettings(settings: Settings): string[] {
     }
   }
 
+  if (settings.homeAssistant) {
+    const hasUrl = typeof settings.homeAssistant.url === 'string' && settings.homeAssistant.url.trim() !== '';
+    const hasHost = typeof settings.homeAssistant.host === 'string' && settings.homeAssistant.host.trim() !== '';
+    if (!hasUrl && !hasHost) {
+      warnings.push('settings.homeAssistant is configured but missing url or host');
+    }
+    if (!settings.homeAssistant.token || settings.homeAssistant.token.trim() === '') {
+      warnings.push('settings.homeAssistant is configured but missing access token');
+    }
+  }
+
   return warnings;
 }

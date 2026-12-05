@@ -32,17 +32,21 @@ client
 router.all('*', checkAuth(settings));
 
 router.get('/', (_req, res) => {
-  getAllPlugsData().then((plugsData) => {
-    res.render('hs100/index', {
-      title: 'HS100',
-      plugsData,
-      urlPrefix: settings.urlPrefix,
-    });
-  });
+  getAllPlugsData()
+    .then((plugsData) => {
+      res.render('hs100/index', {
+        title: 'HS100',
+        plugsData,
+        urlPrefix: settings.urlPrefix,
+      });
+    })
+    .catch((err: unknown) => sendError(res, err instanceof Error ? err.message : String(err)));
 });
 
 router.get('/info', (_req, res) => {
-  getAllPlugsData().then((plugsData) => sendSuccess(res, plugsData));
+  getAllPlugsData()
+    .then((plugsData) => sendSuccess(res, plugsData))
+    .catch((err: unknown) => sendError(res, err instanceof Error ? err.message : String(err)));
 });
 
 router.get('/:plugname/state', (req, res) => {
@@ -56,9 +60,9 @@ router.get('/:plugname/state', (req, res) => {
     return sendError(res, `Plug ${plugname} not found.`);
   }
 
-  getPlugData(plug).then((plugData) => {
-    sendSuccess(res, { state: plugData.state });
-  });
+  return getPlugData(plug)
+    .then((plugData) => sendSuccess(res, { state: plugData.state }))
+    .catch((err: unknown) => sendError(res, err instanceof Error ? err.message : String(err)));
 });
 
 router.get('/:plugname/:state', (req, res) => {
@@ -77,11 +81,11 @@ router.get('/:plugname/:state', (req, res) => {
   state = state.toLowerCase();
   const enabled = state === 'true' || state === 't' || state === 'on';
 
-  plug.setPowerState(enabled).then(() => {
-    getPlugData(plug).then((plugData) => {
-      sendSuccess(res, { state: plugData.state });
-    });
-  });
+  return plug
+    .setPowerState(enabled)
+    .then(() => getPlugData(plug))
+    .then((plugData) => sendSuccess(res, { state: plugData.state }))
+    .catch((err: unknown) => sendError(res, err instanceof Error ? err.message : String(err)));
 });
 
 router.get('/:plugname', (req, res) => {
@@ -91,14 +95,25 @@ router.get('/:plugname', (req, res) => {
     return sendError(res, `Plug ${plugname} not found.`);
   }
 
-  return getPlugData(plug).then((plugData) => sendSuccess(res, plugData));
+  return getPlugData(plug)
+    .then((plugData) => sendSuccess(res, plugData))
+    .catch((err: unknown) => sendError(res, err instanceof Error ? err.message : String(err)));
 });
 
 async function getAllPlugsData(): Promise<Record<string, PlugData>> {
   const plugsData: Record<string, PlugData> = {};
   const promises = Object.values(plugs).map(async (plug) => {
-    const plugData = await getPlugData(plug);
-    plugsData[plugData.name] = plugData;
+    try {
+      const plugData = await getPlugData(plug);
+      plugsData[plugData.name] = plugData;
+    } catch (err: unknown) {
+      warn(`Failed to query plug ${plug.name} (${plug.host})`, err);
+      plugsData[plug.name] = {
+        name: plug.name,
+        host: plug.host,
+        state: undefined,
+      };
+    }
   });
 
   await Promise.all(promises);

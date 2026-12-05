@@ -8,6 +8,9 @@ import type { Request, Response } from 'express';
 import type { Pool } from 'mysql2/promise';
 import SonosAlexa from '../dist/routes/sonos-alexa.js';
 import Sonos from '../dist/routes/sonos.js';
+import indexRouter from '../dist/routes/index.js';
+import ampRouter from '../dist/routes/amp.js';
+import homeAssistantRouter from '../dist/routes/home-assistant.js';
 import settings from '../dist/settings.js';
 import { checkAuth } from '../dist/lib/basic-auth.js';
 import { fetchJson, fetchText, HttpError } from '../dist/lib/helpers/http-fetch.js';
@@ -347,6 +350,9 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
 
     const sonosRoute = new Sonos(mockDiscovery, new SonosAPI(settings));
     testApp.use('/sonos', sonosRoute.getRouter());
+    testApp.use('/amp', ampRouter);
+    testApp.use('/ha', homeAssistantRouter);
+    testApp.use('/', indexRouter);
 
     server = http.createServer(testApp);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -607,6 +613,75 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
     assert.equal((unknownRes.body as { status: string }).status, 'error');
   });
 
+  it('GET /api/config returns per-system endpoints and dashboard widget defaults', async () => {
+    const res = await sendHttp(port, 'GET', '/api/config');
+    assert.equal(res.statusCode, 200);
+    const body = res.body as {
+      systems: {
+        sonos: { basePath: string; validServices: string[] };
+        amp: { basePath: string; configured: boolean; amps: Array<{ host: string; room: string }> };
+        hs100: { basePath: string; enabled: boolean };
+      };
+      dashboard: {
+        widgets: Array<{ id: string; enabled: boolean }>;
+        pinnedFavorites: string[];
+      };
+    };
+    assert.ok(body.systems.sonos.basePath.endsWith('/sonos'));
+    assert.deepEqual(body.systems.sonos.validServices, ['spotify', 'apple', 'library']);
+    assert.ok(body.systems.amp.basePath.endsWith('/amp'));
+    assert.equal(body.systems.amp.configured, true);
+    assert.equal(body.systems.amp.amps[0].host, 'amp.local');
+    assert.ok(body.systems.hs100.basePath.endsWith('/hs100'));
+    assert.equal(body.systems.hs100.enabled, true);
+    assert.ok(body.dashboard.widgets.some((w) => w.id === 'sonos-player'));
+    assert.ok(body.dashboard.widgets.some((w) => w.id === 'hs100'));
+    assert.equal(body.dashboard.pinnedFavorites.length, 7);
+    assert.equal(body.dashboard.pinnedFavorites[0], 'Jazz');
+    assert.ok(body.dashboard.pinnedFavorites.includes('BassDrive'));
+    assert.equal(body.dashboard.pinnedFavorites[6], 'White Noise');
+  });
+
+  it('/amp/api endpoints return info and enforce configured amp host validation', async () => {
+    const infoRes = await sendHttp(port, 'GET', '/amp/api/info');
+    assert.equal(infoRes.statusCode, 200);
+    const infoBody = infoRes.body as { status: string; configured: boolean; host: string | null };
+    assert.equal(infoBody.status, 'success');
+    assert.equal(infoBody.configured, true);
+    assert.equal(infoBody.host, 'amp.local');
+
+    const badHostRes = await postJson(port, '/amp/api/command/pwron', { host: '169.254.169.254' });
+    assert.equal(badHostRes.statusCode, 400);
+    assert.equal((badHostRes.body as { status: string }).status, 'error');
+
+    const prevAmpControl = settings.ampControl;
+    settings.ampControl = [];
+    try {
+      const unconfiguredRes = await postJson(port, '/amp/api/command/pwron', {});
+      assert.equal(unconfiguredRes.statusCode, 400);
+      assert.equal((unconfiguredRes.body as { status: string }).status, 'error');
+    } finally {
+      settings.ampControl = prevAmpControl;
+    }
+  });
+
+  it('GET /sonos/preset returns array of preset names cleanly', async () => {
+    const res = await sendHttp(port, 'GET', '/sonos/preset');
+    assert.equal(res.statusCode, 200);
+    assert.ok(Array.isArray(res.body));
+  });
+
+  it('GET /sonos/art rejects invalid or external art paths with HTTP 400', async () => {
+    const externalRes = await sendHttp(port, 'GET', '/sonos/art?path=http://evil.com/x.jpg');
+    assert.equal(externalRes.statusCode, 400);
+
+    const traversalRes = await sendHttp(port, 'GET', '/sonos/art?path=/getaa/../etc/passwd');
+    assert.equal(traversalRes.statusCode, 400);
+
+    const nonArtRes = await sendHttp(port, 'GET', '/sonos/art?path=/etc/passwd');
+    assert.equal(nonArtRes.statusCode, 400);
+  });
+
   it('checkAuth calls next() when settings.auth is not configured', () => {
     let called = false;
     const middleware = checkAuth({
@@ -830,7 +905,114 @@ describe('Home Automation Server (ASK SDK v2 + Core Services)', () => {
       validServices: ['spotify'],
       alexaVerifySignature: false,
       ampControl: [{ host: '', room: 'Living Room' }],
+      homeAssistant: {},
     });
-    assert.equal(warnings.length, 6);
+    assert.equal(warnings.length, 8);
+  });
+
+  it('/ha/api endpoints proxy states safely, filter entities, and enforce service allowlists', async () => {
+    const prevHa = settings.homeAssistant;
+    let lastAuthHeader: string | undefined;
+    let lastServiceCall: { url: string; body: unknown } | undefined;
+
+    const mockHaServer = http.createServer((req, res) => {
+      lastAuthHeader = req.headers.authorization;
+      if (req.url === '/api/states' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify([
+            {
+              entity_id: 'light.living_room',
+              state: 'on',
+              attributes: { friendly_name: 'Living Room', brightness: 128, secret_extra: 'ignore' },
+            },
+            {
+              entity_id: 'switch.christmas_lights',
+              state: 'off',
+              attributes: { friendly_name: 'Christmas Lights' },
+            },
+            {
+              entity_id: 'automation.nightly',
+              state: 'on',
+              attributes: { friendly_name: 'Nightly Automation' },
+            },
+          ])
+        );
+        return;
+      }
+
+      if (req.url === '/api/services/switch/toggle' && req.method === 'POST') {
+        let raw = '';
+        req.on('data', (chunk: Buffer) => {
+          raw += chunk.toString();
+        });
+        req.on('end', () => {
+          lastServiceCall = { url: req.url || '', body: JSON.parse(raw) };
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([{ entity_id: 'switch.christmas_lights', state: 'on', attributes: {} }]));
+        });
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockHaServer.listen(0, '127.0.0.1', resolve));
+    const haPort = (mockHaServer.address() as AddressInfo).port;
+
+    settings.homeAssistant = {
+      url: `http://127.0.0.1:${haPort}`,
+      token: 'ha-secret-token',
+      entities: ['switch.christmas_lights', 'light.living_room'],
+    };
+
+    try {
+      const infoRes = await sendHttp(port, 'GET', '/ha/api/info');
+      assert.equal(infoRes.statusCode, 200);
+      const infoBody = infoRes.body as { configured: boolean; url: string; token?: string };
+      assert.equal(infoBody.configured, true);
+      assert.equal(infoBody.url, `http://127.0.0.1:${haPort}`);
+      assert.equal(infoBody.token, undefined);
+
+      const statesRes = await sendHttp(port, 'GET', '/ha/api/states');
+      assert.equal(statesRes.statusCode, 200);
+      assert.equal(lastAuthHeader, 'Bearer ha-secret-token');
+      const statesBody = statesRes.body as {
+        entities: Array<{ entity_id: string; domain: string; attributes: Record<string, unknown> }>;
+      };
+      assert.deepEqual(
+        statesBody.entities.map((e) => e.entity_id),
+        ['switch.christmas_lights', 'light.living_room']
+      );
+      assert.equal(statesBody.entities[1].attributes.secret_extra, undefined);
+
+      const okServiceRes = await postJson(port, '/ha/api/service/switch/toggle', {
+        entity_id: 'switch.christmas_lights',
+      });
+      assert.equal(okServiceRes.statusCode, 200);
+      assert.deepEqual(lastServiceCall, {
+        url: '/api/services/switch/toggle',
+        body: { entity_id: 'switch.christmas_lights' },
+      });
+
+      const disallowedRes = await postJson(port, '/ha/api/service/homeassistant/stop', {
+        entity_id: 'homeassistant.main',
+      });
+      assert.equal(disallowedRes.statusCode, 400);
+
+      const wrongDomainRes = await postJson(port, '/ha/api/service/light/toggle', {
+        entity_id: 'switch.christmas_lights',
+      });
+      assert.equal(wrongDomainRes.statusCode, 400);
+
+      const notAllowlistedRes = await postJson(port, '/ha/api/service/switch/toggle', {
+        entity_id: 'switch.unlisted',
+      });
+      assert.equal(notAllowlistedRes.statusCode, 403);
+    } finally {
+      settings.homeAssistant = prevHa;
+      await new Promise<void>((resolve) => mockHaServer.close(() => resolve()));
+    }
   });
 });

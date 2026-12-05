@@ -1,0 +1,468 @@
+import { createApiClients } from './api.js';
+import { sonosPlayerWidget } from './widgets/sonos-player.js';
+import { sonosLibraryWidget } from './widgets/sonos-library.js';
+import { haControlsWidget } from './widgets/ha-controls.js';
+import { haScenesWidget } from './widgets/ha-scenes.js';
+import { haClimateWidget } from './widgets/ha-climate.js';
+import { ampWidget } from './widgets/amp.js';
+import { hs100Widget } from './widgets/hs100.js';
+import { linksWidget } from './widgets/links.js';
+
+const LAYOUT_STORAGE_KEY = 'home-automation-dashboard-layout-v1';
+const ROOM_STORAGE_KEY = 'home-automation-selected-room-v1';
+
+/**
+ * Modular widget registry. Future integrations (such as Home Assistant)
+ * register additional widget descriptors here without altering existing system APIs.
+ */
+const WIDGET_REGISTRY = [
+  sonosPlayerWidget,
+  sonosLibraryWidget,
+  haControlsWidget,
+  haScenesWidget,
+  haClimateWidget,
+  ampWidget,
+  hs100Widget,
+  linksWidget,
+];
+
+function loadInlineConfig() {
+  const el = document.getElementById('dashboard-config');
+  if (!el || !el.textContent) {
+    return {
+      title: "Alex's Home Automation",
+      urlPrefix: '',
+      systems: {},
+      dashboard: { widgets: [], links: [] },
+    };
+  }
+  try {
+    return JSON.parse(el.textContent);
+  } catch {
+    return {
+      title: "Alex's Home Automation",
+      urlPrefix: '',
+      systems: {},
+      dashboard: { widgets: [], links: [] },
+    };
+  }
+}
+
+function getDefaultLayout(serverWidgets) {
+  const prefMap = new Map((serverWidgets || []).map((w) => [w.id, w]));
+  const ordered = [];
+
+  for (const w of serverWidgets || []) {
+    if (WIDGET_REGISTRY.some((reg) => reg.id === w.id)) {
+      ordered.push({
+        id: w.id,
+        enabled: w.enabled !== false,
+        wide: w.wide !== undefined ? Boolean(w.wide) : (w.id === 'sonos-player' || w.id === 'sonos-library'),
+      });
+    }
+  }
+
+  for (const reg of WIDGET_REGISTRY) {
+    if (!ordered.some((o) => o.id === reg.id)) {
+      const pref = prefMap.get(reg.id);
+      ordered.push({
+        id: reg.id,
+        enabled: pref ? pref.enabled !== false : true,
+        wide: pref?.wide !== undefined ? Boolean(pref.wide) : (reg.id === 'sonos-player' || reg.id === 'sonos-library'),
+      });
+    }
+  }
+
+  return ordered;
+}
+
+function loadLayout(serverWidgets) {
+  const defaults = getDefaultLayout(serverWidgets);
+  try {
+    const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (!raw) {
+      return defaults;
+    }
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) {
+      return defaults;
+    }
+
+    const merged = [];
+    for (const item of saved) {
+      if (item && typeof item.id === 'string' && WIDGET_REGISTRY.some((r) => r.id === item.id)) {
+        merged.push({
+          id: item.id,
+          enabled: item.enabled !== false,
+          wide: Boolean(item.wide),
+        });
+      }
+    }
+    for (const def of defaults) {
+      if (!merged.some((m) => m.id === def.id)) {
+        merged.push(def);
+      }
+    }
+    return merged;
+  } catch {
+    return defaults;
+  }
+}
+
+function saveLayout(layout) {
+  try {
+    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function initDashboard() {
+  const config = loadInlineConfig();
+  const api = createApiClients(config);
+  const events = new EventTarget();
+  const widgetMap = new Map(WIDGET_REGISTRY.map((w) => [w.id, w]));
+
+  const gridEl = document.getElementById('dashboard-grid');
+  const statusDot = document.getElementById('status-dot');
+  const toastContainer = document.getElementById('toast-container');
+  const customizePanel = document.getElementById('customize-panel');
+  const customizeList = document.getElementById('customize-list');
+  const btnCustomize = document.getElementById('btn-customize');
+  const btnCloseCustomize = document.getElementById('btn-close-customize');
+  const btnResetLayout = document.getElementById('btn-reset-layout');
+  const btnPauseAll = document.getElementById('btn-pause-all');
+  const btnResumeAll = document.getElementById('btn-resume-all');
+  const btnRefreshAll = document.getElementById('btn-refresh-all');
+
+  let layout = loadLayout(config.dashboard?.widgets);
+  let selectedRoom = null;
+  try {
+    selectedRoom = localStorage.getItem(ROOM_STORAGE_KEY) || config.systems?.sonos?.defaultRoom || null;
+  } catch {
+    selectedRoom = config.systems?.sonos?.defaultRoom || null;
+  }
+
+  const mountedInstances = new Map();
+
+  function notify(message, type = 'info') {
+    if (!toastContainer) {
+      return;
+    }
+    const toast = document.createElement('div');
+    toast.className = `toast is-${type}`;
+    toast.textContent = message;
+    toastContainer.appendChild(toast);
+    setTimeout(() => {
+      toast.remove();
+    }, 2800);
+  }
+
+  function setServerStatus(ok) {
+    if (statusDot) {
+      statusDot.classList.toggle('is-error', !ok);
+      statusDot.title = ok ? 'Connected' : 'Connection error';
+    }
+  }
+
+  function getSelectedRoom() {
+    return selectedRoom;
+  }
+
+  function setSelectedRoom(room) {
+    if (!room || room === selectedRoom) {
+      return;
+    }
+    selectedRoom = room;
+    try {
+      localStorage.setItem(ROOM_STORAGE_KEY, room);
+    } catch {
+      // Ignore storage errors
+    }
+    events.dispatchEvent(new CustomEvent('room-changed', { detail: { room } }));
+  }
+
+  const HA_WIDGET_IDS = ['ha-controls', 'ha-scenes', 'ha-climate'];
+  let haInFlight = null;
+  let haNotifiedOffline = false;
+
+  const haStore = {
+    entities: [],
+    loaded: false,
+    error: null,
+    configured: Boolean(config.systems?.homeAssistant?.configured),
+    async refresh() {
+      if (!haStore.configured) {
+        haStore.loaded = true;
+        haStore.error = null;
+        events.dispatchEvent(new CustomEvent('ha-updated'));
+        return;
+      }
+      if (haInFlight) {
+        return haInFlight;
+      }
+      haInFlight = (async () => {
+        try {
+          const res = await api.ha.getStates();
+          haStore.entities = Array.isArray(res?.entities) ? res.entities : [];
+          haStore.loaded = true;
+          haStore.error = null;
+          haNotifiedOffline = false;
+        } catch (err) {
+          haStore.error = err.message;
+          if (!haNotifiedOffline) {
+            haNotifiedOffline = true;
+            notify(`Home Assistant offline: ${err.message}`, 'error');
+          }
+        } finally {
+          haInFlight = null;
+          events.dispatchEvent(new CustomEvent('ha-updated'));
+        }
+      })();
+      return haInFlight;
+    },
+    async callService(domain, service, payload) {
+      await api.ha.callService(domain, service, payload);
+      await haStore.refresh();
+    },
+  };
+
+  function hasMountedHaWidget() {
+    return HA_WIDGET_IDS.some((id) => mountedInstances.has(id));
+  }
+
+  function refreshAll() {
+    let haRefreshed = false;
+    for (const [id, instance] of mountedInstances.entries()) {
+      if (HA_WIDGET_IDS.includes(id)) {
+        if (!haRefreshed) {
+          haRefreshed = true;
+          haStore.refresh();
+        }
+      } else if (typeof instance.refresh === 'function') {
+        instance.refresh();
+      }
+    }
+  }
+
+  function refreshById(id) {
+    const inst = mountedInstances.get(id);
+    if (inst && typeof inst.refresh === 'function') {
+      inst.refresh();
+    }
+  }
+
+  const ctx = {
+    config,
+    api,
+    events,
+    ha: haStore,
+    notify,
+    setServerStatus,
+    getSelectedRoom,
+    setSelectedRoom,
+    refreshAll,
+  };
+
+  function mountGrid() {
+    for (const inst of mountedInstances.values()) {
+      if (typeof inst.destroy === 'function') {
+        inst.destroy();
+      }
+    }
+    mountedInstances.clear();
+    gridEl.replaceChildren();
+
+    const enabledWidgets = layout.filter((w) => w.enabled);
+    if (enabledWidgets.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'widget-card';
+      const notice = document.createElement('div');
+      notice.className = 'empty-state';
+      notice.textContent = 'All widgets are hidden. Tap Customize to enable system controls.';
+      empty.appendChild(notice);
+      gridEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of enabledWidgets) {
+      const def = widgetMap.get(item.id);
+      if (!def) {
+        continue;
+      }
+      const section = document.createElement('section');
+      section.className = `widget-card ${item.wide ? 'widget-wide' : 'widget-normal'}`;
+      section.dataset.widgetId = item.id;
+      gridEl.appendChild(section);
+
+      const inst = def.mount(section, ctx);
+      if (inst) {
+        mountedInstances.set(item.id, inst);
+      }
+    }
+
+    if (hasMountedHaWidget() && !haStore.loaded) {
+      haStore.refresh();
+    }
+  }
+
+  function renderCustomizeList() {
+    customizeList.replaceChildren();
+    layout.forEach((item, index) => {
+      const def = widgetMap.get(item.id);
+      if (!def) {
+        return;
+      }
+
+      const li = document.createElement('li');
+      li.className = 'customize-item';
+
+      const info = document.createElement('div');
+      info.className = 'customize-item-info';
+      const t = document.createElement('div');
+      t.className = 'customize-item-title';
+      t.textContent = def.title;
+      const d = document.createElement('div');
+      d.className = 'customize-item-desc';
+      d.textContent = def.description;
+      info.append(t, d);
+
+      const controls = document.createElement('div');
+      controls.className = 'customize-item-controls';
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = `btn btn-sm ${item.enabled ? 'btn-success' : 'btn-secondary'}`;
+      toggleBtn.textContent = item.enabled ? 'Visible' : 'Hidden';
+      toggleBtn.addEventListener('click', () => {
+        item.enabled = !item.enabled;
+        saveLayout(layout);
+        renderCustomizeList();
+        mountGrid();
+      });
+
+      const sizeBtn = document.createElement('button');
+      sizeBtn.type = 'button';
+      sizeBtn.className = `btn btn-sm ${item.wide ? 'is-active' : 'btn-secondary'}`;
+      sizeBtn.textContent = item.wide ? 'Wide' : 'Normal';
+      sizeBtn.addEventListener('click', () => {
+        item.wide = !item.wide;
+        saveLayout(layout);
+        renderCustomizeList();
+        mountGrid();
+      });
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'btn btn-sm btn-secondary';
+      upBtn.textContent = 'Up';
+      upBtn.disabled = index === 0;
+      upBtn.addEventListener('click', () => {
+        if (index === 0) {
+          return;
+        }
+        const prev = layout[index - 1];
+        layout[index - 1] = item;
+        layout[index] = prev;
+        saveLayout(layout);
+        renderCustomizeList();
+        mountGrid();
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'btn btn-sm btn-secondary';
+      downBtn.textContent = 'Down';
+      downBtn.disabled = index === layout.length - 1;
+      downBtn.addEventListener('click', () => {
+        if (index === layout.length - 1) {
+          return;
+        }
+        const next = layout[index + 1];
+        layout[index + 1] = item;
+        layout[index] = next;
+        saveLayout(layout);
+        renderCustomizeList();
+        mountGrid();
+      });
+
+      controls.append(toggleBtn, sizeBtn, upBtn, downBtn);
+      li.append(info, controls);
+      customizeList.appendChild(li);
+    });
+  }
+
+  function setCustomizeOpen(open) {
+    customizePanel.hidden = !open;
+    btnCustomize.setAttribute('aria-expanded', String(open));
+    btnCustomize.classList.toggle('is-active', open);
+    if (open) {
+      renderCustomizeList();
+    }
+  }
+
+  btnCustomize.addEventListener('click', () => {
+    setCustomizeOpen(customizePanel.hidden);
+  });
+
+  btnCloseCustomize.addEventListener('click', () => {
+    setCustomizeOpen(false);
+  });
+
+  btnResetLayout.addEventListener('click', () => {
+    layout = getDefaultLayout(config.dashboard?.widgets);
+    try {
+      localStorage.removeItem(LAYOUT_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    renderCustomizeList();
+    mountGrid();
+    notify('Dashboard layout reset to defaults', 'success');
+  });
+
+  btnPauseAll.addEventListener('click', async () => {
+    try {
+      await api.sonos.pauseAll();
+      notify('Paused all Sonos rooms', 'success');
+      refreshById('sonos-player');
+    } catch (err) {
+      notify(`Pause All failed: ${err.message}`, 'error');
+    }
+  });
+
+  btnResumeAll.addEventListener('click', async () => {
+    try {
+      await api.sonos.resumeAll();
+      notify('Resumed Sonos playback', 'success');
+      refreshById('sonos-player');
+    } catch (err) {
+      notify(`Resume All failed: ${err.message}`, 'error');
+    }
+  });
+
+  btnRefreshAll.addEventListener('click', () => {
+    refreshAll();
+    notify('Refreshing systems...', 'info');
+  });
+
+  mountGrid();
+
+  // Visibility-aware background polling
+  setInterval(() => {
+    if (!document.hidden) {
+      refreshById('sonos-player');
+      if (hasMountedHaWidget()) {
+        haStore.refresh();
+      }
+    }
+  }, 5000);
+
+  setInterval(() => {
+    if (!document.hidden) {
+      refreshById('hs100');
+    }
+  }, 15000);
+}
+
+initDashboard();

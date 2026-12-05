@@ -8,6 +8,7 @@ import index from './routes/index.js';
 import Sonos from './routes/sonos.js';
 import amp from './routes/amp.js';
 import hs100 from './routes/hs100.js';
+import homeAssistant from './routes/home-assistant.js';
 import SonosAlexa from './routes/sonos-alexa.js';
 import SonosAPI from './lib/sonos-api.js';
 import RoomServiceHelper from './lib/room-service-helper.js';
@@ -83,6 +84,9 @@ app.use('/amp', amp);
 
 // TP-Link HS-100
 app.use('/hs100', hs100);
+
+// Home Assistant proxy
+app.use('/ha', homeAssistant);
 
 interface HttpError extends Error {
   status?: number;
